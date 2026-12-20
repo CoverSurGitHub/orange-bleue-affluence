@@ -494,3 +494,15 @@ body[data-theme="neon"] .gauge>i{box-shadow:0 0 10px color-mix(in srgb, var(--li
 #pet .heart{position:absolute;left:50%;top:-6px;font-size:1rem;pointer-events:none;animation:heartUp .9s ease-out forwards}
 @keyframes heartUp{0%{transform:translate(-50%,0) scale(.6);opacity:1}100%{transform:translate(-50%,-42px) scale(1.25);opacity:0}}
 @media (prefers-reduced-motion: reduce){ #pet{animation:none} }
+
+/* ===== Repas modulables : choix cliquables sous le plat ===== */
+.li-row.formule{flex-wrap:wrap}
+.fslots{flex-basis:100%;display:flex;flex-direction:column;gap:6px;margin-top:2px}
+.fslot{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+.fslot-l{font-size:.7rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;min-width:64px}
+.fchip{background:var(--field);border:1px solid var(--line2);color:var(--text);border-radius:999px;
+       padding:6px 11px;font-size:.8rem;cursor:pointer;min-height:34px;font-weight:600}
+.fchip small{color:var(--muted);font-weight:400}
+.fchip.on{background:var(--line);border-color:var(--line);color:var(--oncolor)}
+.fchip.on small{color:inherit;opacity:.85}
+.fchip:active{transform:scale(.96)}

@@ -91,6 +91,31 @@ grammes (pas une pomme), compotes/confitures/fruits secs/poudres → grammes.
 Chaque ingrédient affiche **kcal ET protéines**, et la puce de quantité est
 cliquable pour modifier (`⚖ 150 g ✎`).
 
+**Repas modulables** (depuis le 20 décembre 2026) — un plat = une partie fixe
++ des **choix** (Féculent, Protéine, Garniture…), chacun avec plusieurs options.
+
+- Sur l'écran Repas, les options s'affichent en boutons sous le plat : **un tap
+  choisit** une option, **un 2ᵉ tap** sur l'option choisie règle sa quantité.
+- **Équivalence** par choix : « ≈ mêmes kcal », « ≈ mêmes protéines » ou
+  « quantités libres ». Le choix garde une valeur cible (`slot.target`) et chaque
+  option prend les grammes qui la donnent : 180 g de pâtes crues → 172 g de riz
+  cru → 344 g de gnocchis, tous à 605 kcal. Régler la quantité de l'option
+  choisie déplace la cible pour toutes. 📌 = quantité fixe, jamais recalculée
+  (ex : une boîte de tenders). Les aliments à l'unité restent entiers (œufs,
+  steaks).
+- Chaque combinaison mangée est une ligne du journal (`variant`, `vlabel`),
+  figée au moment du tap. ＋ ajoute la combinaison affichée ; − retire la
+  dernière portion. Modifier le repas ne touche pas aux portions déjà comptées.
+- Côté données, `rec.items` reste **toujours** la combinaison actuelle (base +
+  options choisies) : totaux, eau, synchro et export IA n'ont rien de spécial à
+  faire. L'export liste en plus toutes les options, et n'applique pas le
+  détecteur de dérive (les portions varient par construction).
+- **Pack de départ** (`assets/pack.js`) : 6 repas proposés une fois au profil
+  principal (`p1`), ajoutés seulement sur demande. Sources des valeurs en tête du
+  fichier (CIQUAL 2020, étiquettes produits, Open Food Facts).
+- **Médiane des 7 derniers jours** sous les jauges (jours saisis, aujourd'hui
+  exclu, au moins 3 jours) : verte à partir de 98 % de la cible.
+
 ### 🔥 TDEE — besoins énergétiques
 
 Refait le 20 octobre 2026 sur les références européennes et françaises.
@@ -127,6 +152,10 @@ invite à vérifier.
 | Maintien | 0 | |
 | Prise lente | +5 % | Iraki et al. 2019, pratiquants avancés |
 | Prise de masse | +10 % | Iraki et al. 2019, bas de la fourchette 10 à 20 % |
+
+**Cible perso** (optionnelle) : un nombre de kcal/j tapé à la main remplace le
+pourcentage de l'objectif. L'écart au maintien reste affiché, et l'export IA
+l'indique comme « perso ». Vider le champ revient à l'objectif.
 
 Plancher : jamais sous **1 200 kcal/j** en perte (HAS 2011 : en dessous, risque
 de dénutrition et de carences). L'écran affiche le rythme attendu, en kg par mois
@@ -378,7 +407,7 @@ server.js                serveur local de test → http://localhost:8123
         "weights":  { "2026-08-06": { "kg": 57.3, "updatedAt": "…" } },
         "gym":      { "2026-08-06": { "go": true, "updatedAt": "…" } },
         "foods":    [ /* aliments perso */ ],
-        "recipes":  [ /* plats : {id,nom,cat,items[],updatedAt} */ ],
+        "recipes":  [ /* plats : {id,nom,cat,items[],updatedAt} — repas modulable : + kind:"formule", base[], slots[{id,nom,match,target,sel,options[]}] */ ],
         "journal":  { "2026-08-06": { "eaten": [ /* … */ ], "updatedAt": "…" } },
         "mealCats": [ {"id":"mc1","nom":"Repas"} ],
         "tdee":     { "sexe","age","taille","activite","objectif","poidsManuel","pctMG" },

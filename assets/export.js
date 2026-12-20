@@ -348,7 +348,7 @@ function secProfil(C, tg){
          ' (Mifflin-St Jeor donnerait ' + r0(tg.bmrMSJ) + ').' +
          ' Maintien = métabolisme × niveau d’activité PAL ' + tg.pal + ' (échelle EFSA 1.4 / 1.6 / 1.8 / 2.0) = ' + r0(tg.tdee) + ' kcal/j.');
   L.push('- CIBLE : ' + r0(tg.kcal) + ' kcal/j (' + tg.objectifLabel +
-         (tg.pct ? ', ' + (tg.pct > 0 ? '+' : '') + tg.pct + ' % du maintien, soit ' + sgn(tg.ecart) + ' kcal/j' : '') + ').' +
+         (tg.pct ? ', ' + (tg.pct > 0 ? '+' : '') + (Math.round(tg.pct*10)/10) + ' % du maintien, soit ' + sgn(tg.ecart) + ' kcal/j' : '') + ').' +
          (tg.pct < 0 ? ' Repère HAS : baisse de 15 à 30 % des apports, 1 à 2 kg par mois, jamais sous 1 200 kcal/j.' : '') +
          (tg.pct > 0 ? ' Repère prise de masse (Iraki et al. 2019) : +5 à +20 % du maintien pour viser +0.25 à +0.5 % du poids par semaine.' : '') +
          (tg.plancher ? ' La cible a été relevée au plancher de 1 200 kcal/j.' : ''));
@@ -609,8 +609,23 @@ function secRecettes(C, sel){
              ' — apporte ' + r0(k100*q/100) + ' kcal, ' + f1(p*q/100) + ' g prot';
     });
     L.push(ing.length ? ing.join('\n') : '_(aucun ingrédient saisi)_');
-    /* détecteur de dérive : agrégation par recipeId, jamais par nom */
-    if(b && b.hist.length && t.kcal > 0){
+    /* repas modulable : la composition ci-dessus n'est que la combinaison choisie en
+       ce moment ; chaque portion du journal a été figée avec SA combinaison */
+    const formule = r.kind === 'formule' && Array.isArray(r.slots);
+    if(formule){
+      L.push('Repas modulable : ci-dessus, la combinaison choisie actuellement. Options possibles (valeurs de l’option seule) :');
+      for(const s of r.slots){
+        const eq = s.match === 'kcal' ? ' (quantités calculées pour ≈ les mêmes kcal)' : s.match === 'prot' ? ' (quantités calculées pour ≈ les mêmes protéines)' : '';
+        L.push('- ' + (s.nom || 'Choix') + eq + ' : ' + (s.options || []).map(o=>{
+          const q = Number(o.qty) || 0;
+          if(!q) return (o.label || o.nom) + ' (rien)';
+          return (o.label || o.nom) + ' ' + itemQty(o) + ' = ' + r0((Number(o.kcal100)||0)*q/100) + ' kcal, ' + f1((Number(o.prot100)||0)*q/100) + ' g prot' + (o.fixe ? ' (quantité fixe)' : '');
+        }).join(' · '));
+      }
+    }
+    /* détecteur de dérive : agrégation par recipeId, jamais par nom.
+       Sans objet pour un repas modulable : ses portions varient par construction. */
+    if(!formule && b && b.hist.length && t.kcal > 0){
       const groupes = {};
       for(const h of b.hist){
         const v = r0(h.kcal);

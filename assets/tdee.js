@@ -111,7 +111,10 @@ window.TDEE = {
     const obj = objOf(t);
     let kcal = tdee * (1 + obj.pct/100);
     let plancher = false;
-    if(obj.pct < 0){
+    // cible choisie à la main : elle remplace le pourcentage de l'objectif
+    const perso = t.ciblePerso > 0;
+    if(perso) kcal = t.ciblePerso;
+    else if(obj.pct < 0){
       const mini = Math.min(PLANCHER, tdee);   // ne jamais « perdre » au-dessus du maintien
       if(kcal < mini){ kcal = mini; plancher = true; }
     }
@@ -119,11 +122,11 @@ window.TDEE = {
       kcal, tdee, bmr,
       bmrMSJ: bmrMSJ(t.sexe, kg, t.taille, t.age),
       pal: pal.f, palAncien: pal.ancien,
-      ecart: kcal - tdee, pct: obj.pct, plancher,
+      ecart: kcal - tdee, pct: perso ? (kcal/tdee - 1)*100 : obj.pct, plancher, perso,
       kg,
       protMin: 1.2*kg, protMax: 2.0*kg,      // fourchette sportive (AND/DC/ACSM 2016)
       protRNP: 0.83*kg,                      // ANSES / EFSA, population générale
-      objectifLabel: obj.label.toLowerCase()
+      objectifLabel: perso ? 'perso' : obj.label.toLowerCase()
     };
   },
   /* exposés en lecture seule pour l'export IA (assets/export.js) */
@@ -164,6 +167,8 @@ function render(){
       <div class="small muted" id="tActDesc" style="margin-top:6px"></div></div>
     <div class="field"><label for="tObj">Objectif</label>
         <select id="tObj">${OBJ.map(o=>`<option value="${o.id}" ${objOf(t).id===o.id?'selected':''}>${o.label}${o.pct?` (${o.pct>0?'+':'−'}${Math.abs(o.pct)} %)`:''}</option>`).join('')}</select></div>
+    <div class="field"><label for="tPerso">Cible perso en kcal/j <span class="muted">(optionnel : remplace la cible de l'objectif)</span></label>
+      <input type="number" id="tPerso" inputmode="numeric" step="10" min="1200" max="6000" value="${t.ciblePerso||''}" placeholder="ex : 2700"></div>
     <div class="field"><label for="tMG">% masse grasse <span class="muted">(optionnel, seulement pour la comparaison)</span></label>
       <input type="number" id="tMG" inputmode="decimal" step="0.5" min="3" max="60" value="${t.pctMG||''}" placeholder="15"></div>
     <button class="btn primary" id="tCalc" style="width:100%">Calculer</button>`;
@@ -185,11 +190,14 @@ function render(){
     const activite = parseFloat(actSel.value);
     const objectif = document.getElementById('tObj').value;
     const pctMG = read('tMG');
+    const perso = read('tPerso');
+    if(Number.isFinite(perso) && (perso < 1200 || perso > 6000)){ alert('Cible perso : entre 1 200 et 6 000 kcal/j.'); return; }
     if(!Number.isFinite(age)||!Number.isFinite(taille)||!Number.isFinite(poids)){ alert('Remplis âge, taille et poids.'); return; }
     Store.data.tdee = {
       sexe, age, taille, activite, objectif,
       poidsManuel: pese ? null : poids,
       pctMG: Number.isFinite(pctMG) ? pctMG : null,
+      ciblePerso: Number.isFinite(perso) ? Math.round(perso) : null,
       updatedAt: nowIso()
     };
     Store.save();
@@ -233,7 +241,7 @@ function renderResults(){
     <div class="tiles">
       <div class="tile"><div class="v">${r0(tg.bmr)}</div><div class="l">métabolisme de base (kcal/j)</div></div>
       <div class="tile"><div class="v">${r0(tg.tdee)}</div><div class="l">maintien · PAL ${String(tg.pal).replace('.',',')}</div></div>
-      <div class="tile" style="outline:2px solid var(--line)"><div class="v">${r0(tg.kcal)}</div><div class="l">🎯 cible ${esc(tg.objectifLabel)}${tg.pct ? ' (' + (tg.ecart>0?'+':'−') + r0(Math.abs(tg.ecart)) + ')' : ''}</div></div>
+      <div class="tile" style="outline:2px solid var(--line)"><div class="v">${r0(tg.kcal)}</div><div class="l">🎯 cible ${esc(tg.objectifLabel)}${r0(tg.ecart) ? ' (' + (tg.ecart>0?'+':'−') + r0(Math.abs(tg.ecart)) + ')' : ''}</div></div>
     </div>
     ${alertes.map(a=>`<div class="small" style="color:var(--warn);margin-bottom:8px">${a}</div>`).join('')}
     <div class="small" style="margin:0 2px 12px;line-height:1.5">${rythme}</div>
