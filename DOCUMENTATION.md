@@ -111,8 +111,23 @@ moments de la journée. Les catégories sont devenues des **blocs** (`mealCats` 
   ça ».
 - **Calage sur le budget** (`rec.fit`) : le 1er choix « ≈ mêmes kcal » (le
   féculent) prend la quantité qui amène le plat au budget du bloc, bornée par
-  `slot.min`/`slot.max` (kcal ; 150 à 200 g de pâtes crues). Toucher le stepper
-  du féculent coupe le calage ; le bouton 🎯 le remet.
+  `slot.min`/`slot.max` (kcal ; 100 à 200 g de pâtes crues, `setFitBounds`,
+  recalculées à chaque passage). Si la protéine choisie est trop calorique pour
+  tenir le budget même avec le féculent au minimum (2 steaks végétaux, 4 œufs
+  au plat…), sa portion baisse d'un cran (1 unité ou 10 g) tant que le plat
+  garde au moins 25 g de protéines (`FIT_PROT_MIN`) ; seulement pour une option
+  recalculée à chaque passage, jamais une quantité fixe 📌, donc rien n'est
+  enregistré. Les tuiles de protéine affichent la portion qu'on obtient
+  vraiment en les choisissant. Toucher le stepper du féculent (ou de la
+  protéine réduite) coupe le calage ; le bouton 🎯 le remet.
+- **Poids cru ⇄ cuit** : bascule dans la fiche (préférence de l'appareil,
+  `ob.vueCuit`, cru par défaut), affichée seulement si le plat contient un
+  aliment convertible. Affichage seul : les calculs restent sur le cru.
+  Rapports poids cuit / poids cru tirés de CIQUAL 2020 (`COOK_RULES`) — par les
+  kcal pour les féculents (pâtes ×2,67, complètes ×2,76, riz blanc ×2,43,
+  thaï/basmati ×3,02, complet ×2,22), par les protéines pour viandes et poisson
+  (poulet ×0,78, steak haché ×0,86, porc ×0,75, saumon ×0,80). Seuls les noms
+  qui disent « cru(e)(s) » sont convertis ; gnocchis et aliments à l'unité non.
 - Icônes déduites du nom (`EMO_RULES`), noms courts (`SHORT_RULES`) : rien à saisir.
 - « Organiser mes blocs et mes plats » (repliable, en bas) : icône, nom, budget en
   kcal, ordre, plats de chaque bloc, + Plat / + Repas modulable, + Bloc.
@@ -142,7 +157,20 @@ moments de la journée. Les catégories sont devenues des **blocs** (`mealCats` 
   détecteur de dérive (les portions varient par construction).
 - **Pack de départ** (`assets/pack.js`) : 6 repas proposés une fois au profil
   principal (`p1`), ajoutés seulement sur demande. Sources des valeurs en tête du
-  fichier (CIQUAL 2020, étiquettes produits, Open Food Facts).
+  fichier (CIQUAL 2020, étiquettes produits, Open Food Facts). Chaque aliment a
+  un `label` (nom court affiché) ; le nom complet reste celui de la base.
+  `REPAS_PACK.version` = 2 (noms courts, smoothie 250 ml lait + 250 ml eau +
+  80 g d'avoine, tenders 150 g) ; `settings.packV` retient la version installée.
+- **Repartir propre** (`cleanBase`) : carte affichée au profil qui a le pack
+  (`settings.packRepas`) tant qu'il reste d'autres plats ou que le pack est
+  périmé. Elle liste les anciens plats (tous cochés, décochables), puis :
+  met à jour les 6 plats du pack **sur place** (même id, mêmes choix et
+  réglages de calage, options perso gardées) pour que les jours notés restent
+  rattachés ; marque les plats cochés `deleted` (le journal garde ses valeurs
+  figées, et leurs portions restent dans leur bloc) ; range la journée si elle
+  ne l'était pas ; pose `settings.basePropre`. « Annuler » (9 s) remet les
+  plats, les blocs et `packV` comme avant. « Plus tard » la masque jusqu'au
+  prochain chargement.
 - **Médiane des 7 derniers jours** sous les jauges (jours saisis, aujourd'hui
   exclu, au moins 3 jours) : verte à partir de 98 % de la cible.
 

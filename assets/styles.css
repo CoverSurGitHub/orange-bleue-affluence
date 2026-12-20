@@ -643,3 +643,17 @@ body[data-theme="neon"] .gauge>i{box-shadow:0 0 10px color-mix(in srgb, var(--li
          border-top:1px solid var(--sep)}
 .sh-foot .big{flex:1;min-height:52px;font-size:1rem}
 @media (prefers-reduced-motion:reduce){ .blk{animation:none} .otile,.meal{transition:none} }
+
+/* ---- repartir propre ---- */
+.clean-list{display:flex;flex-direction:column;gap:6px;margin:10px 0 8px}
+.clean-it{display:flex;align-items:center;gap:10px;padding:8px 12px;min-height:var(--tap);background:var(--card2);border:var(--card-brd);border-radius:var(--r-s);cursor:pointer}
+.clean-it input{width:20px;height:20px;margin:0;accent-color:var(--accent);flex:none}
+.clean-it .e{font-size:1.15rem}
+.clean-it .n{flex:1;font-size:.9rem}
+.clean-it small{color:var(--muted);font-variant-numeric:tabular-nums}
+.clean-it:has(input:checked) .n{text-decoration:line-through;color:var(--muted)}
+/* ---- fiche : poids cru / cuit ---- */
+.sh-view{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 10px;font-size:.82rem;color:var(--muted)}
+.sh-view .seg-btn{min-height:36px;padding:6px 14px}
+.sh-note{font-size:.72rem;color:var(--muted);line-height:1.4;margin:-4px 0 10px}
+.sh-slot .sh-note{margin:6px 2px 0}

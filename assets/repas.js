@@ -128,22 +128,53 @@ function applyTarget(s){
     if(p > 0) setGrams(o, s.target / p * 100);
   }
 }
-/* rec.fit : le 1er choix « ≈ mêmes kcal » (le féculent) prend la quantité qui
-   amène le plat au budget de son bloc, bornée par slot.min / slot.max (kcal :
-   150 à 200 g de pâtes crues dans le pack). Hors budget, il reste tel quel. */
+/* rec.fit (« 🎯 Caler sur le budget ») :
+   1. le 1er choix « ≈ mêmes kcal » (le féculent) prend la quantité qui amène
+      le plat au budget de son bloc, bornée par slot.min / slot.max (en kcal :
+      100 à 200 g de pâtes crues dans le pack, voir setFitBounds) ;
+   2. si la protéine choisie est si calorique que le féculent au minimum ne
+      suffit pas (2 steaks végétaux, 4 œufs au plat…), sa portion baisse d'un
+      cran à la fois, sans faire passer le plat sous FIT_PROT_MIN g de
+      protéines. Seulement pour une option recalculée depuis slot.target à
+      chaque passage (jamais une quantité fixe) : rien n'est donc enregistré,
+      revenir au poulet rend sa portion.                                     */
+const FIT_PROT_MIN = 25;
+const fitCut = new WeakSet();          // plats dont la protéine a été réduite par le calage
 function fitSlotOf(rec){ return rec.fit ? rec.slots.find(s=>s.match==='kcal') || null : null; }
+function fitProtSlotOf(rec){ const f = fitSlotOf(rec); return f ? rec.slots.find(s=>s !== f && s.match==='prot') || null : null; }
+/* bornes du calage : 100 à 200 g de pâtes crues (≈ 265 à 535 g cuites),
+   exprimées en kcal pour valoir aussi pour le riz et les gnocchis */
+function setFitBounds(s){
+  const pates = s && s.options.find(o=>/pates/.test(norm(o.label || o.nom)));
+  if(pates){ s.min = 100 * pates.kcal100 / 100; s.max = 200 * pates.kcal100 / 100; }
+}
 function syncFormule(rec){
   const fit = fitSlotOf(rec);
   for(const s of rec.slots){
     if(!s.options.some(o=>o.id===s.sel)) s.sel = s.options[0] ? s.options[0].id : null;
     if(s !== fit) applyTarget(s);
   }
+  fitCut.delete(rec);
   if(fit){
+    setFitBounds(fit);                 // bornes toujours à jour (anciens plats : 150 g)
     const B = blockBudget(rec.cat);
     if(B){
-      let other = (rec.base||[]).reduce((a,it)=>a + kcalOf(it), 0);
-      for(const s of rec.slots){ if(s === fit) continue; const o = selOpt(s); if(o) other += kcalOf(o); }
-      let t = B - other;
+      const others = k => (rec.base||[]).reduce((a,it)=>a + it[k] * it.qty / 100, 0)
+        + rec.slots.reduce((a,s)=>{ if(s === fit) return a; const o = selOpt(s); return o ? a + o[k] * o.qty / 100 : a; }, 0);
+      // étape 2 : protéine trop calorique → portion réduite d'un cran à la fois
+      const ps = fitProtSlotOf(rec), po = ps && selOpt(ps), fo = selOpt(fit);
+      if(po && !po.fixe && po.qty > 0 && fit.min > 0 && fo && fo.kcal100 > 0){
+        const fProtMin = fit.min / fo.kcal100 * fo.prot100;           // protéines du féculent au minimum
+        for(let i = 0; i < 40 && B - others('kcal100') < fit.min; i++){
+          const prev = {qty:po.qty, units:po.units};
+          if(po.unitG){ if(po.units <= 1) break; po.units--; po.qty = po.units * po.unitG; }
+          else if(!po.ml){ if(po.qty <= 50) break; po.qty = Math.max(50, Math.ceil(po.qty / 10) * 10 - 10); }
+          else break;
+          if(others('prot100') + fProtMin < FIT_PROT_MIN){ Object.assign(po, prev); break; }
+          fitCut.add(rec);
+        }
+      }
+      let t = B - others('kcal100');
       if(fit.min > 0) t = Math.max(t, fit.min);
       if(fit.max > 0) t = Math.min(t, fit.max);
       if(t > 0) fit.target = t;
@@ -724,7 +755,7 @@ function recName(rec){ return rec.nom.replace(LEAD_EMO, '') || rec.nom; }
 function optEmo(o){ return o.emo || emoFor((o.label || '') + ' ' + o.nom); }
 /* nom court lisible : libellé choisi, sinon nom usuel, sinon début du nom CIQUAL */
 const SHORT_RULES = [
-  [/cacahuete|be nuts/, 'Beurre de cacahuète'], [/avoine/, 'Avoine'], [/^lait/, 'Lait'], [/pain de mie/, 'Pain de mie'],
+  [/cacahuete|be nuts/, 'Beurre de cacahuète'], [/avoine/, 'Avoine'], [/^lait/, 'Lait'], [/pain de mie,? complet/, 'Pain de mie complet'], [/pain de mie/, 'Pain de mie'],
   [/^beurre/, 'Beurre'], [/banane/, 'Banane'], [/^miel/, 'Miel'], [/skyr/, 'Skyr'], [/croustillant/, 'Croustillant'],
   [/arrabbiata/, 'Sauce arrabbiata'], [/huile d.olive/, 'Huile d’olive'], [/^farine/, 'Farine'], [/^oeuf/, 'Œufs'],
   [/^whey/, 'Whey'], [/muesli/, 'Muesli'], [/amande/, 'Amandes']
@@ -739,6 +770,41 @@ function qtyLong(o){
   if(o.unitLabel){ const l = o.units > 1 ? (o.unitMany || o.unitLabel + 's') : (o.unitOne || o.unitLabel); return o.units + ' ' + l; }
   if(o.ml) return r0(o.ml) + ' ml';
   return r0(o.qty) + ' g';
+}
+
+/* ===== Poids cru ⇄ cuit (affichage seulement : les calculs restent en cru) =====
+   Rapport poids cuit / poids cru tiré de la table CIQUAL 2020 (ANSES) :
+   - féculents, par les kcal (l'eau absorbée n'apporte pas d'énergie) :
+     pâtes 336 → 126 kcal = ×2,67 ; pâtes complètes 353 → 128 = ×2,76 ;
+     riz blanc 352 → 145 = ×2,43 ; riz thaï/basmati 353 → 117 = ×3,02 ;
+     riz complet 350 → 158 = ×2,22 ;
+   - viandes et poisson, par les protéines (elles restent, l'eau part) :
+     poulet filet 23,4 → 30,1 g = ×0,78 ; steak haché 21,9 → 25,5 = ×0,86 ;
+     porc filet 21,2 → 28,3 = ×0,75 ; saumon 20,5 → 25,5 = ×0,80.
+   Gnocchis : quasi identiques cru/cuit (176 / 177 kcal), pas de conversion.
+   Seuls les aliments dont le nom dit « cru(e)(s) » sont convertis.            */
+const COOK_RULES = [
+  [/^pates.*complet/, 2.76], [/^pates/, 2.67],
+  [/^riz (thai|basmati)|^riz,? basmati|^riz,? thai/, 3.02], [/^riz complet/, 2.22], [/^riz/, 2.43],
+  [/^poulet, filet/, 0.78], [/steak hache/, 0.86], [/^porc, filet/, 0.75], [/^saumon/, 0.80]
+];
+function cookFactor(it){
+  if(!it || it.unitLabel || it.ml) return null;
+  const n = norm(it.nom || '');
+  if(!/\bcrue?s?\b/.test(n)) return null;
+  for(const [re, f] of COOK_RULES) if(re.test(n)) return f;
+  return null;
+}
+let vueCuit = localStorage.getItem('ob.vueCuit') === '1';     // préférence de l'appareil
+function cuitG(o){ const f = cookFactor(o); return f && o.qty > 0 ? Math.round(o.qty * f / 5) * 5 : null; }
+/* quantité courte d'une tuile, selon la vue choisie */
+function qtyTile(o){ const c = vueCuit && cuitG(o); return c ? '≈' + c + ' g cuit' : qtyShort(o); }
+/* quantité détaillée : « 180 g cru » ou « ≈ 480 g cuit (180 g cru) » */
+function qtyView(o){
+  const c = cuitG(o);
+  if(!c) return '<b>' + qtyLong(o) + '</b>';
+  return vueCuit ? '<b>≈ ' + c + ' g cuit</b> <small class="muted">' + r0(o.qty) + ' g cru</small>'
+                 : '<b>' + r0(o.qty) + ' g</b> <small class="muted">cru</small>';
 }
 
 /* ===== Blocs de la journée =====
@@ -816,7 +882,26 @@ function openMeal(recId, catId){
     const jd = ensureDay(day);
     const ici = jd.eaten.filter(e=>e.type==='recipe' && e.recipeId===rec.id);
     const prevScroll = bg.firstElementChild ? bg.firstElementChild.scrollTop : 0;
+    const cookable = (formule ? [...(rec.base || []), ...rec.slots.flatMap(s=>s.options)] : rec.items).some(cookFactor);
+    const viewHtml = cookable ? `
+      <div class="sh-view">
+        <span>⚖️ Poids affiché</span>
+        <span class="seg" role="group" aria-label="Poids affiché">
+          <button class="seg-btn ${vueCuit ? '' : 'active'}" data-vue="0" aria-pressed="${!vueCuit}">Cru</button>
+          <button class="seg-btn ${vueCuit ? 'active' : ''}" data-vue="1" aria-pressed="${vueCuit}">Cuit</button>
+        </span>
+      </div>
+      ${vueCuit ? '<div class="sh-note">Poids cuit estimé d’après la table CIQUAL : il varie un peu selon la cuisson. Les calculs restent faits sur le cru.</div>' : ''}` : '';
 
+    // calage actif : une tuile de protéine montre la portion qu'on aura VRAIMENT en la choisissant
+    const protFit = B ? fitProtSlotOf(rec) : null;
+    const preview = (s, o)=>{
+      if(s !== protFit || o.id === s.sel) return o;
+      const c = JSON.parse(JSON.stringify(rec));
+      const cs = c.slots.find(x=>x.id === s.id);
+      cs.sel = o.id; syncFormule(c);
+      return cs.options.find(x=>x.id === o.id) || o;
+    };
     const slotHtml = s=>{
       const so = selOpt(s);
       const hint = s.match === 'kcal' ? 'mêmes kcal d’une option à l’autre' : s.match === 'prot' ? 'mêmes protéines d’une option à l’autre' : '';
@@ -825,21 +910,22 @@ function openMeal(recId, catId){
         <div class="sh-slot">
           <div class="sh-slot-h"><b>${esc(s.nom)}</b>${hint ? `<small>${hint}</small>` : ''}${fitBtn}</div>
           <div class="otiles">
-            ${s.options.map(o=>`
+            ${s.options.map(o0=>{ const o = preview(s, o0); return `
               <button class="otile ${o.id === s.sel ? 'on' : ''}" data-tile="${s.id}|${o.id}" aria-pressed="${o.id === s.sel}"
                 aria-label="${esc(optLabel(o))}${o.qty > 0 ? ', ' + qtyLong(o) + ', ' + r0(kcalOf(o)) + ' kcal' : ''}">
                 <span class="e" aria-hidden="true">${optEmo(o)}</span>
                 <span class="n">${esc(optLabel(o))}</span>
-                <span class="q">${o.qty > 0 ? qtyShort(o) : '—'}</span>
+                <span class="q">${o.qty > 0 ? qtyTile(o) : '—'}</span>
                 <span class="k">${o.qty > 0 ? r0(kcalOf(o)) + ' kcal · ' + r0(protOf(o)) + ' g' : '0 kcal'}</span>
-              </button>`).join('')}
+              </button>`; }).join('')}
           </div>
           ${so && so.qty > 0 ? `
           <div class="stepper">
             <button class="btn" data-step="${s.id}|-1" aria-label="Moins de ${esc(optLabel(so))}">−</button>
-            <span>${optEmo(so)} ${esc(optLabel(so))} <b>${qtyLong(so)}</b>${s === fit && rec.fit && B ? ' <small>🎯 auto</small>' : ''}</span>
+            <span>${optEmo(so)} ${esc(optLabel(so))} ${qtyView(so)}${(s === fit && rec.fit && B) || (fitCut.has(rec) && s === fitProtSlotOf(rec)) ? ' <small>🎯 auto</small>' : ''}</span>
             <button class="btn" data-step="${s.id}|1" aria-label="Plus de ${esc(optLabel(so))}">+</button>
           </div>` : ''}
+          ${fitCut.has(rec) && s === fitProtSlotOf(rec) ? `<div class="sh-note">🎯 Portion réduite pour tenir le budget (≥ ${FIT_PROT_MIN} g de protéines dans le plat). Touche − / + pour la régler toi-même.</div>` : ''}
         </div>`;
     };
 
@@ -870,13 +956,14 @@ function openMeal(recId, catId){
             <div class="sh-badge ${bd.cls}">${bd.long}</div>` : ''}
         </div>
 
+        ${viewHtml}
         ${formule ? rec.slots.map(slotHtml).join('') : `
           <div class="ings">${rec.items.map(it=>`
             <div class="ing"><span class="e" aria-hidden="true">${optEmo(it)}</span><span class="n">${esc(shortNom(it))}</span>
-              <span class="q">${qtyLong(it)}</span><span class="k">${r0(kcalOf(it))} kcal</span></div>`).join('')}</div>`}
+              <span class="q">${qtyView(it)}</span><span class="k">${r0(kcalOf(it))} kcal</span></div>`).join('')}</div>`}
 
         ${formule && (rec.base || []).length ? `<div class="sh-base"><small>Toujours dedans</small>
-          ${rec.base.map(it=>`<span>${optEmo(it)} ${esc(shortNom(it))} ${qtyLong(it)}</span>`).join('')}</div>` : ''}
+          ${rec.base.map(it=>`<span>${optEmo(it)} ${esc(shortNom(it))} ${qtyView(it)}</span>`).join('')}</div>` : ''}
 
         ${ici.length ? `<div class="small muted" style="margin-top:10px">Déjà compté ${day === todayKey() ? 'aujourd’hui' : 'ce jour-là'} :
           ${ici.map(e=>esc(e.vlabel || recName(rec)) + (e.count > 1 ? ' ×' + e.count : '')).join(' · ')}</div>` : ''}
@@ -889,6 +976,11 @@ function openMeal(recId, catId){
     bg.firstElementChild.scrollTop = prevScroll;
 
     bg.querySelector('[data-close]').addEventListener('click', close);
+    bg.querySelectorAll('[data-vue]').forEach(b=>b.addEventListener('click', ()=>{
+      vueCuit = b.dataset.vue === '1';
+      try{ localStorage.setItem('ob.vueCuit', vueCuit ? '1' : '0'); }catch(e){}
+      draw();
+    }));
     bg.querySelectorAll('[data-meal]').forEach(b=>b.addEventListener('click', ()=>{
       curId = b.dataset.meal;
       if(cat){ setBlockSel(cat.id, curId); Store.save(); }
@@ -909,7 +1001,7 @@ function openMeal(recId, catId){
       if(o.unitG){ o.units = Math.max(1, (o.units || 1) + k); o.qty = o.units * o.unitG; }
       else if(o.ml && o.density){ const st = o.ml >= 100 ? 50 : 10; o.ml = Math.max(st, Math.round(o.ml / st) * st + k * st); o.qty = o.ml * o.density; }
       else { const st = o.qty >= 100 ? 10 : 5; o.qty = Math.max(st, Math.round(o.qty / st) * st + k * st); }
-      if(s === fit && rec.fit){ rec.fit = false; toast('🎯 Calage auto coupé : tu règles à la main'); }
+      if(rec.fit && (s === fit || (fitCut.has(rec) && s === fitProtSlotOf(rec)))){ rec.fit = false; toast('🎯 Calage auto coupé : tu règles à la main'); }
       if(matches(s) && !o.fixe) s.target = slotVal(s, o);
       syncFormule(rec); saveRec(rec);
     }));
@@ -952,7 +1044,7 @@ function insertPack(){
   const fresh = it => ({...JSON.parse(JSON.stringify(it)), id:uid()});
   let n = 0;
   for(const p of P.recipes()){
-    const rec = {id:uid(), nom:p.nom, cat:catOf(p.cat), updatedAt:nowIso()};
+    const rec = {id:uid(), nom:p.nom, cat:catOf(p.cat), pack:true, updatedAt:nowIso()};
     if(p.slots){
       rec.kind = 'formule';
       rec.base = (p.base||[]).map(fresh);
@@ -966,13 +1058,109 @@ function insertPack(){
   }
   d.settings = d.settings || {};
   d.settings.packRepas = nowIso();
+  d.settings.packV = P.version || 1;
   return n;
+}
+
+/* ---- repartir propre : 6 plats du pack à jour, anciens plats supprimés ----
+   Les plats du pack sont mis à jour SUR PLACE (même id, mêmes options
+   choisies, mêmes réglages) : les jours déjà notés restent rattachés.
+   Les plats supprimés sont seulement marqués « deleted » : l'historique
+   garde ses valeurs figées, et « Annuler » remet tout comme avant.        */
+function packNames(){ return window.REPAS_PACK ? window.REPAS_PACK.recipes().map(p=>p.nom) : []; }
+function isPackRec(r){ return !!r.pack || packNames().includes(r.nom); }
+function oldRecipes(){ return Store.data.recipes.filter(r=>!r.deleted && !isPackRec(r)); }
+function packOutdated(){
+  const P = window.REPAS_PACK, st = Store.data.settings || {};
+  return !!(P && st.packRepas && (st.packV || 1) < (P.version || 1));
+}
+function refreshPackRec(rec, p){
+  const copy = it => JSON.parse(JSON.stringify(it));
+  if(p.slots){
+    const oldSlots = rec.slots || [];
+    rec.kind = 'formule';
+    rec.base = (p.base || []).map(it=>({...copy(it), id:uid()}));
+    rec.slots = p.slots.map(s=>{
+      const os = oldSlots.find(x=>x.nom === s.nom);
+      const options = s.options.map(o=>{
+        const oo = os && os.options.find(x=>x.nom === o.nom);
+        return {...copy(o), id: oo ? oo.id : uid()};
+      });
+      // options ajoutées par l'utilisateur (ex : sa propre whey) : gardées telles quelles
+      if(os) for(const x of os.options) if(!s.options.some(o=>o.nom === x.nom)) options.push(copy(x));
+      const keep = os && options.find(o=>o.id === os.sel);
+      return {id: os ? os.id : uid(), nom:s.nom, match:s.match, target: os ? os.target : null,
+              sel: (keep || options[s.sel || 0]).id, options,
+              ...(os && os.min > 0 ? {min:os.min, max:os.max} : {})};
+    });
+    if(rec.fit) setFitBounds(rec.slots.find(x=>x.match==='kcal'));
+    syncFormule(rec);
+  } else {
+    rec.items = p.items.map(it=>({...copy(it), id:uid()}));
+    delete rec.kind; delete rec.base; delete rec.slots;
+  }
+  rec.pack = true;
+  rec.updatedAt = nowIso();
+}
+function cleanBase(dropIds){
+  const P = window.REPAS_PACK;
+  if(!P) return;
+  const d = Store.data;
+  d.settings = d.settings || {};
+  const snap = JSON.parse(JSON.stringify({recipes:d.recipes, blockSel:d.settings.blockSel || null,
+                                          packV:d.settings.packV || null, mealCats:d.mealCats}));
+  const before = new Set(d.recipes.map(r=>r.id));
+  // 1. les 6 plats du pack, à jour
+  for(const p of P.recipes()){
+    const r = d.recipes.find(x=>!x.deleted && x.nom === p.nom);
+    if(r) refreshPackRec(r, p);
+    else {
+      const rec = {id:uid(), nom:p.nom, cat:(d.mealCats[0] || {}).id, updatedAt:nowIso()};
+      refreshPackRec(rec, p);
+      d.recipes.push(rec);
+    }
+  }
+  // 2. les anciens plats cochés
+  let n = 0;
+  for(const r of d.recipes) if(dropIds.has(r.id) && !r.deleted && !isPackRec(r)){ r.deleted = true; r.updatedAt = nowIso(); n++; }
+  // 3. blocs : rangés s'ils ne l'étaient pas encore
+  if(!d.mealCats.some(c=>c.part > 0) && dayTarget()) arrangeDay();
+  else {
+    // plats du pack ajoutés à l'instant : rangés dans le bloc qui leur va
+    for(const r of d.recipes) if(!before.has(r.id)) r.cat = packCat(r.nom);
+  }
+  d.settings.packV = P.version || 1;
+  d.settings.basePropre = nowIso();
+  Store.save(); render();
+  toast(n ? '🧹 ' + n + ' ancien' + (n > 1 ? 's plats supprimés' : ' plat supprimé') + ' · tes repas sont à jour' : '✨ Tes repas sont à jour', {ms:9000, action:{label:'Annuler', fn:()=>{
+    const now = nowIso();
+    const back = new Map(snap.recipes.map(r=>[r.id, r]));
+    d.recipes = d.recipes.map(r=>{
+      const o = back.get(r.id);
+      return o ? {...o, updatedAt:now} : {...r, deleted:true, updatedAt:now};   // ajoutés : retirés
+    });
+    if(snap.blockSel) d.settings.blockSel = snap.blockSel;
+    d.settings.packV = snap.packV || undefined;
+    delete d.settings.basePropre;
+    d.mealCats = snap.mealCats; d.mealCatsUpdatedAt = now;
+    Store.save(); render();
+    toast('↩︎ Tout est revenu comme avant');
+  }}});
+}
+/* bloc d'un plat du pack, d'après les blocs déjà en place */
+function packCat(nom){
+  const cats = Store.data.mealCats;
+  const by = re => cats.find(c=>re.test(c.nom));
+  const pick = /Tartines/.test(nom) ? by(/^matin$/i) : /Smoothie|Crêpes/.test(nom) ? by(/matin[ée]e/i)
+             : /Gamelle/.test(nom) ? (cats.find(c=>c.id==='mc1') || by(/midi/i)) : /Dîner/.test(nom) ? by(/soir/i)
+             : /skyr/i.test(nom) ? (cats.find(c=>c.id==='mc2') || by(/rattrap|collation/i)) : null;
+  return (pick || cats[0]).id;
 }
 
 /* ---- rangement en journée type (profil principal, sur demande) ----
    Matin 11 % · Matinée 30 % · Midi 33 % · Soir 26 % de la cible = 100 %.
    À 2 700 kcal : 297 · 810 · 891 · 702 — les plats du pack tombent dedans. */
-function organizeDay(){
+function arrangeDay(){
   const d = Store.data;
   d.settings = d.settings || {};
   if(!d.recipes.some(r=>!r.deleted && isFormule(r))) insertPack();
@@ -997,9 +1185,7 @@ function organizeDay(){
       r.cat = cat.id;
       if(fit && isFormule(r)){
         r.fit = true;
-        const s = r.slots.find(x=>x.match==='kcal');
-        const pates = s && s.options.find(o=>/pates/.test(norm(o.label || o.nom)));
-        if(pates){ s.min = 150 * pates.kcal100 / 100; s.max = 200 * pates.kcal100 / 100; }   // 150 à 200 g crus
+        setFitBounds(r.slots.find(x=>x.match==='kcal'));
       }
       r.updatedAt = nowIso();
     }
@@ -1016,6 +1202,9 @@ function organizeDay(){
   move(/Bol de skyr/, bonus);
   d.settings.blockSel = Object.assign({}, d.settings.blockSel || {}, sel);
   d.settings.journee = nowIso();
+}
+function organizeDay(){
+  arrangeDay();
   Store.save(); render();
   const T = dayTarget();
   toast('🗓️ Journée rangée : un plat par bloc ≈ ' + (T ? r0(T) : '') + ' kcal');
@@ -1023,6 +1212,7 @@ function organizeDay(){
 
 /* ---- rendu principal ---- */
 let orgOpen = false;
+let cleanLater = false;                 // « Plus tard » : masqué jusqu'au prochain chargement
 function render(){
   const j = ensureDay(day);
   const side = document.getElementById('rSide');
@@ -1130,6 +1320,24 @@ function render(){
       </div>
     </div>` : '';
 
+  /* --- repartir propre (profil qui a le pack) --- */
+  const olds = oldRecipes();
+  const cleanHtml = (st.packRepas && !cleanLater && (olds.length || packOutdated())) ? `
+    <div class="card setup clean">
+      <div class="setup-h"><span aria-hidden="true">🧹</span><h2>${olds.length ? 'Repartir sur une base propre' : 'Mettre tes repas à jour'}</h2></div>
+      <div class="small" style="line-height:1.5;margin-top:6px">On garde seulement tes 6 repas refaits, mis à jour : 🍞 pain de mie <b>complet</b>, 🥤 smoothie <b>moitié lait, moitié eau</b>, noms plus clairs.
+        ${olds.length ? 'Les plats cochés seront supprimés. <b>Décoche</b> ceux que tu veux garder :' : ''}</div>
+      ${olds.length ? `<div class="clean-list">${olds.map(r=>{ if(isFormule(r)) syncFormule(r); return `
+        <label class="clean-it"><input type="checkbox" data-old="${r.id}" checked>
+          <span class="e" aria-hidden="true">${recEmo(r)}</span><span class="n">${esc(recName(r))}</span>
+          <small>${r0(recipeTotals(r).kcal)} kcal</small></label>`; }).join('')}</div>` : ''}
+      <div class="small muted">Tes jours déjà notés ne changent pas. Tu pourras annuler juste après.</div>
+      <div style="display:flex;gap:8px;margin-top:12px">
+        <button class="btn primary" id="rClean" style="flex:2">${olds.length ? '🧹 Nettoyer' : '✨ Mettre à jour'}</button>
+        <button class="btn" id="rCleanNo" style="flex:1">Plus tard</button>
+      </div>
+    </div>` : '';
+
   /* --- blocs --- */
   const blockHtml = (b, idx)=>{
     const {c, recs, eaten, eatenK, B, sel} = b;
@@ -1203,7 +1411,7 @@ function render(){
     </details>`;
 
   side.innerHTML = summary + extrasHtml;
-  lib.innerHTML = setupHtml + `<div class="blocks">${blocks.map(blockHtml).join('')}</div>
+  lib.innerHTML = cleanHtml + setupHtml + `<div class="blocks">${blocks.map(blockHtml).join('')}</div>
     <button class="btn ghost" id="rAddExtra" style="width:100%;margin:2px 0 12px">🍴 Ajouter un aliment hors plan</button>` + orgHtml;
 
   /* --- listeners --- */
@@ -1225,6 +1433,13 @@ function render(){
   el.querySelectorAll('[data-newformule]').forEach(b=>b.addEventListener('click', ()=>editFormule(null, b.dataset.newformule)));
   const org = el.querySelector('details.org');
   if(org) org.addEventListener('toggle', ()=>{ orgOpen = org.open; });
+  const cl = el.querySelector('#rClean');
+  if(cl) cl.addEventListener('click', ()=>{
+    const drop = new Set([...el.querySelectorAll('[data-old]')].filter(x=>x.checked).map(x=>x.dataset.old));
+    cleanBase(drop);
+  });
+  const cn = el.querySelector('#rCleanNo');
+  if(cn) cn.addEventListener('click', ()=>{ cleanLater = true; render(); });
   const su = el.querySelector('#rSetup');
   if(su) su.addEventListener('click', organizeDay);
   const sn = el.querySelector('#rSetupNo');
