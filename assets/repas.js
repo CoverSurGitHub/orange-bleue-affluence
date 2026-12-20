@@ -128,10 +128,27 @@ function applyTarget(s){
     if(p > 0) setGrams(o, s.target / p * 100);
   }
 }
+/* rec.fit : le 1er choix « ≈ mêmes kcal » (le féculent) prend la quantité qui
+   amène le plat au budget de son bloc, bornée par slot.min / slot.max (kcal :
+   150 à 200 g de pâtes crues dans le pack). Hors budget, il reste tel quel. */
+function fitSlotOf(rec){ return rec.fit ? rec.slots.find(s=>s.match==='kcal') || null : null; }
 function syncFormule(rec){
+  const fit = fitSlotOf(rec);
   for(const s of rec.slots){
     if(!s.options.some(o=>o.id===s.sel)) s.sel = s.options[0] ? s.options[0].id : null;
-    applyTarget(s);
+    if(s !== fit) applyTarget(s);
+  }
+  if(fit){
+    const B = blockBudget(rec.cat);
+    if(B){
+      let other = (rec.base||[]).reduce((a,it)=>a + kcalOf(it), 0);
+      for(const s of rec.slots){ if(s === fit) continue; const o = selOpt(s); if(o) other += kcalOf(o); }
+      let t = B - other;
+      if(fit.min > 0) t = Math.max(t, fit.min);
+      if(fit.max > 0) t = Math.min(t, fit.max);
+      if(t > 0) fit.target = t;
+    }
+    applyTarget(fit);
   }
   rec.items = [...(rec.base||[]), ...rec.slots.map(selOpt).filter(o=>o && o.qty > 0)]
     .map(it=>JSON.parse(JSON.stringify(it)));
@@ -274,13 +291,9 @@ function dayTotals(j){
   for(const e of j.eaten){ kcal += e.kcal * e.count; prot += e.prot * e.count; }
   return {kcal, prot};
 }
-/* nb de fois où un plat a été mangé ce jour */
-function eatenCount(j, recipeId){
-  return j.eaten.filter(x=>x.type==='recipe' && x.recipeId===recipeId).reduce((n,e)=>n + e.count, 0);
-}
 /* ⚠️ Toujours re-résoudre depuis le store au moment de l'action : une synchro
    peut avoir remplacé les objets entre l'affichage et le clic. */
-async function bumpRecipe(recipeId, delta){
+async function bumpRecipe(recipeId, delta, entryId){
   // La base porte la teneur en eau : on l'attend avant de compter, puis on
   // re-résout TOUT depuis le store (une synchro a pu passer pendant l'attente).
   if(delta > 0 && !CIQUAL && window.Water.mode() !== 'off'){
@@ -294,7 +307,8 @@ async function bumpRecipe(recipeId, delta){
   const key = formule ? variantKey(rec) : null;
   let e;
   if(delta > 0) e = j.eaten.find(x=>x.type==='recipe' && x.recipeId===rec.id && (x.variant||null)===key);
-  else { const mine = j.eaten.filter(x=>x.type==='recipe' && x.recipeId===rec.id); e = mine[mine.length-1]; }  // « − » retire la dernière portion
+  else if(entryId) e = j.eaten.find(x=>x.id===entryId);                 // portion précise (bouton ↩︎)
+  else { const mine = j.eaten.filter(x=>x.type==='recipe' && x.recipeId===rec.id); e = mine[mine.length-1]; }  // sinon la dernière
   if(!e && delta>0){
     const t = recipeTotals(rec);                       // snapshot au moment du tap
     const vl = formule ? variantLabel(rec) : '';
@@ -324,10 +338,13 @@ async function bumpRecipe(recipeId, delta){
   }
 
   if(e.count<=0) j.eaten = j.eaten.filter(x=>x!==e);
+  if(delta > 0) setBlockSel(rec.cat, rec.id);           // ce bloc reprendra ce plat la prochaine fois
   touchDay(); render();
   window.Water.refresh();
   const tot = dayTotals(ensureDay(day));
-  if(delta > 0) toast('🍽️ ' + esc(e.nom) + ' ×' + left + ' — ' + Math.round(tot.kcal) + ' kcal' + eauMsg);
+  const eid = e.id;
+  if(delta > 0) toast('✅ ' + esc(e.nom) + (left > 1 ? ' ×' + left : '') + ' — ' + Math.round(tot.kcal) + ' kcal aujourd\'hui' + eauMsg,
+                      {action:{label:'Annuler', fn:()=>bumpRecipe(recipeId, -1, eid)}, ms:4500});
   else toast((left > 0 ? '➖ ' + esc(e.nom) + ' ×' + left : '➖ ' + esc(e.nom) + ' retiré') + eauMsg);
 }
 
@@ -563,6 +580,9 @@ function editFormule(id, presetCat){
             </div>
           </div>`).join('')}
         <button class="btn" id="fmSlotAdd" style="width:100%;margin-top:10px">+ Choix (ex : Sauce, Garniture)</button>
+        ${rec.slots.some(s=>s.match==='kcal') ? `<label class="small" style="display:flex;gap:10px;align-items:center;margin-top:12px;line-height:1.4">
+          <input type="checkbox" id="fmFit" ${rec.fit ? 'checked' : ''} style="width:22px;height:22px;min-height:0;flex:none">
+          🎯 Ajuster tout seul le choix « ≈ mêmes kcal » pour que le plat tombe sur le budget de son bloc</label>` : ''}
 
         <div class="small muted" style="margin:12px 2px 4px">Composition choisie : ${esc(variantLabel(rec) || '—')}</div>
         <div class="tiles">
@@ -644,6 +664,8 @@ function editFormule(id, presetCat){
         draw();
       }, prevFor);
     }));
+    const fitBox = bg.querySelector('#fmFit');
+    if(fitBox) fitBox.addEventListener('change', e=>{ rec.fit = e.target.checked; draw(); });
     bg.querySelector('#fmSlotAdd').addEventListener('click', ()=>{
       const nom = prompt('Nom du choix (ex : Sauce, Garniture) :'); if(!nom || !nom.trim()) return;
       rec.slots.push({id:uid(), nom:nom.trim(), match:'none', target:null, sel:null, options:[]}); draw();
@@ -675,31 +697,232 @@ function editFormule(id, presetCat){
   draw();
 }
 
-/* ---- tap sur une option depuis l'écran Repas ---- */
-function pickOption(recId, slotId, optId){
-  const rec = Store.data.recipes.find(r=>r.id===recId);          // re-résolu au clic
-  if(!isFormule(rec)) return;
-  const s = rec.slots.find(x=>x.id===slotId);
-  const o = s && s.options.find(x=>x.id===optId);
-  if(!o) return;
-  let msg;
-  if(s.sel === o.id){
-    if(!(o.kcal100 > 0) && !(o.prot100 > 0)) return;
-    const a = askQty(o.nom, o); if(!a) return;
-    clearQty(o); Object.assign(o, a);
-    if(matches(s) && !o.fixe) s.target = slotVal(s, o);
-    syncFormule(rec);
-    msg = '✎ ' + esc(optLabel(o)) + ' ' + qtyShort(o) + (matches(s) && !o.fixe ? ' · les autres options suivent' : '');
-  } else {
-    s.sel = o.id;
-    syncFormule(rec);
-    msg = '🔁 ' + esc(optLabel(o)) + (qtyShort(o) ? ' ' + qtyShort(o) : '') +
-          (matches(s) && !o.fixe ? (s.match === 'kcal' ? ' · mêmes kcal' : ' · mêmes prot') : '');
+/* ===== Icônes : déduites du nom, jamais saisies ===== */
+const EMO_RULES = [
+  [/^rien$|nature|sans whey/, '⚪'], [/whey|proteine en poudre/, '💪'], [/cacahuete|be nuts/, '🥜'],
+  [/crepe/, '🥞'], [/gnocchi|pomme de terre|patate|wedges/, '🥔'],
+  [/pates|linguin|tagliatel|penne|coquillet|spaghet|nouille/, '🍝'], [/\briz\b/, '🍚'],
+  [/tenders|nugget/, '🍤'], [/happyvore|vegetal|soja|tofu/, '🌱'],
+  [/poulet|volaille|dinde|gaulois/, '🍗'], [/steak|boeuf|hache/, '🥩'], [/oeuf|œuf/, '🍳'],
+  [/saumon|poisson|thon|cabillaud|sardine/, '🐟'], [/porc|jambon|lardon/, '🥓'],
+  [/smoothie|milkshake/, '🥤'], [/avoine|flocon|farine/, '🌾'],
+  [/skyr|yaourt|fromage blanc|bowl|\bbol\b/, '🥣'], [/croustillant|muesli|granola|cereale/, '🥣'],
+  [/\blait\b/, '🥛'],
+  [/banane/, '🍌'], [/fraise/, '🍓'], [/pomme\b/, '🍎'], [/pain|tartine/, '🍞'], [/beurre/, '🧈'],
+  [/miel/, '🍯'], [/sucre/, '🍬'], [/huile/, '🫒'], [/sauce|arrabbiata|tomate/, '🍅'],
+  [/legume|brocoli|haricot|salade/, '🥦'], [/chocolat|choco/, '🍫'], [/amande|noix|noisette/, '🌰'],
+  [/fromage/, '🧀'], [/\beau\b/, '💧']
+];
+function emoFor(txt){ const n = ' ' + norm(txt) + ' '; for(const [re, e] of EMO_RULES) if(re.test(n.trim())) return e; return '🍽️'; }
+const LEAD_EMO = /^(\p{Extended_Pictographic}\uFE0F?(?:\u200D\p{Extended_Pictographic}\uFE0F?)*)\s*/u;
+function recEmo(rec){
+  const m = rec.nom.match(LEAD_EMO);
+  if(m) return m[1];
+  return emoFor(rec.nom);
+}
+function recName(rec){ return rec.nom.replace(LEAD_EMO, '') || rec.nom; }
+function optEmo(o){ return o.emo || emoFor((o.label || '') + ' ' + o.nom); }
+/* nom court lisible : libellé choisi, sinon nom usuel, sinon début du nom CIQUAL */
+const SHORT_RULES = [
+  [/cacahuete|be nuts/, 'Beurre de cacahuète'], [/avoine/, 'Avoine'], [/^lait/, 'Lait'], [/pain de mie/, 'Pain de mie'],
+  [/^beurre/, 'Beurre'], [/banane/, 'Banane'], [/^miel/, 'Miel'], [/skyr/, 'Skyr'], [/croustillant/, 'Croustillant'],
+  [/arrabbiata/, 'Sauce arrabbiata'], [/huile d.olive/, 'Huile d’olive'], [/^farine/, 'Farine'], [/^oeuf/, 'Œufs'],
+  [/^whey/, 'Whey'], [/muesli/, 'Muesli'], [/amande/, 'Amandes']
+];
+function shortNom(it){
+  if(it.label) return it.label;
+  const n = norm(it.nom);
+  for(const [re, l] of SHORT_RULES) if(re.test(n)) return l;
+  return it.nom.split(/,| — /)[0];
+}
+function qtyLong(o){
+  if(o.unitLabel){ const l = o.units > 1 ? (o.unitMany || o.unitLabel + 's') : (o.unitOne || o.unitLabel); return o.units + ' ' + l; }
+  if(o.ml) return r0(o.ml) + ' ml';
+  return r0(o.qty) + ' g';
+}
+
+/* ===== Blocs de la journée =====
+   Les catégories deviennent des moments (Matin, Midi…). Un bloc a un budget =
+   part (fraction) de la cible du jour : il suit la cible quand elle change.
+   Un bloc sans part est un bloc « rattrapage », en plus.
+   settings.blockSel mémorise le plat habituel de chaque bloc.              */
+function dayTarget(){
+  const t = Store.data.tdee;
+  const tg = (window.TDEE && t) ? window.TDEE.targets(t) : null;
+  return tg ? tg.kcal : null;
+}
+function blockBudget(catId){
+  const c = Store.data.mealCats.find(x=>x.id===catId);
+  const T = dayTarget();
+  return (c && c.part > 0 && T) ? c.part * T : null;
+}
+function catIdOf(rec){
+  const cats = Store.data.mealCats;
+  return cats.some(c=>c.id===rec.cat) ? rec.cat : cats[0].id;
+}
+function blockRecipes(c){ return Store.data.recipes.filter(r=>!r.deleted && catIdOf(r)===c.id); }
+function blockSel(c, recs){
+  const m = (Store.data.settings || {}).blockSel || {};
+  return recs.find(r=>r.id===m[c.id]) || recs[0] || null;
+}
+function setBlockSel(catId, recId){
+  const st = Store.data.settings || (Store.data.settings = {});
+  if(st.blockSel && st.blockSel[catId] === recId) return;
+  st.blockSel = Object.assign({}, st.blockSel || {}, {[catId]: recId});
+}
+/* écart d'un plat à son budget : ±8 % = dans le budget */
+function budgetBadge(k, B){
+  const d = k - B;
+  if(Math.abs(d) <= B * 0.08) return {cls:'ok', txt:'✅', long:'✅ Pile dans ton budget'};
+  return d > 0 ? {cls:'over', txt:'+' + r0(d), long:'⬆️ ' + r0(d) + ' kcal au-dessus du budget'}
+               : {cls:'under', txt:'−' + r0(-d), long:'⬇️ ' + r0(-d) + ' kcal sous le budget'};
+}
+function comboHtml(rec){
+  if(isFormule(rec)){
+    // options choisies d'abord, puis les ingrédients fixes les plus caloriques (smoothie : lait, avoine…)
+    const parts = rec.slots.map(s=>{ const o = selOpt(s); return o && o.qty > 0 ? optEmo(o) + ' ' + esc(optLabel(o)) : ''; }).filter(Boolean);
+    const base = [...(rec.base || [])].sort((a,b)=>kcalOf(b)-kcalOf(a)).map(it=>optEmo(it) + ' ' + esc(shortNom(it)));
+    return [...parts, ...base].slice(0, Math.max(3, parts.length)).join(' · ') || '—';
   }
-  rec.updatedAt = nowIso();
-  const t = recipeTotals(rec);
-  Store.save(); render();
-  toast(msg + ' → ' + r0(t.kcal) + ' kcal · ' + r1(t.prot) + ' g prot');
+  return [...rec.items].sort((a,b)=>kcalOf(b)-kcalOf(a)).slice(0, 3).map(it=>optEmo(it) + ' ' + esc(shortNom(it))).join(' · ');
+}
+
+/* ---- fiche d'un plat : on compose, on voit le budget, on valide ---- */
+function openMeal(recId, catId){
+  let curId = recId;
+  const bg = document.createElement('div');
+  bg.className = 'modal-bg';
+  document.body.appendChild(bg);
+  const onStore = ()=>{ if(document.body.contains(bg)) draw(); };
+  const close = ()=>{ bg.remove(); document.removeEventListener('storechange', onStore); };
+  document.addEventListener('storechange', onStore);
+  bg.addEventListener('click', e=>{ if(e.target === bg) close(); });
+
+  const saveRec = rec=>{ rec.updatedAt = nowIso(); Store.save(); };
+
+  function draw(){
+    const rec = Store.data.recipes.find(r=>r.id===curId && !r.deleted);
+    if(!rec){ close(); return; }
+    const cat = Store.data.mealCats.find(c=>c.id===catId) || Store.data.mealCats.find(c=>c.id===catIdOf(rec));
+    const formule = isFormule(rec);
+    if(formule) syncFormule(rec);
+    const B = cat ? blockBudget(cat.id) : null;
+    const t = recipeTotals(rec);
+    const bd = B ? budgetBadge(t.kcal, B) : null;
+    const others = cat ? blockRecipes(cat) : [rec];
+    const fit = formule ? rec.slots.find(s=>s.match==='kcal') : null;
+    const wMode = window.Water.mode();
+    const wMl = wMode !== 'off' ? r0(waterOfItems(rec.items, wMode)) : 0;
+    const jd = ensureDay(day);
+    const ici = jd.eaten.filter(e=>e.type==='recipe' && e.recipeId===rec.id);
+    const prevScroll = bg.firstElementChild ? bg.firstElementChild.scrollTop : 0;
+
+    const slotHtml = s=>{
+      const so = selOpt(s);
+      const hint = s.match === 'kcal' ? 'mêmes kcal d’une option à l’autre' : s.match === 'prot' ? 'mêmes protéines d’une option à l’autre' : '';
+      const fitBtn = (s === fit && B) ? `<button class="pill ${rec.fit ? 'on' : ''}" data-fit aria-pressed="${!!rec.fit}">🎯 ${rec.fit ? 'Calé sur le budget' : 'Caler sur le budget'}</button>` : '';
+      return `
+        <div class="sh-slot">
+          <div class="sh-slot-h"><b>${esc(s.nom)}</b>${hint ? `<small>${hint}</small>` : ''}${fitBtn}</div>
+          <div class="otiles">
+            ${s.options.map(o=>`
+              <button class="otile ${o.id === s.sel ? 'on' : ''}" data-tile="${s.id}|${o.id}" aria-pressed="${o.id === s.sel}"
+                aria-label="${esc(optLabel(o))}${o.qty > 0 ? ', ' + qtyLong(o) + ', ' + r0(kcalOf(o)) + ' kcal' : ''}">
+                <span class="e" aria-hidden="true">${optEmo(o)}</span>
+                <span class="n">${esc(optLabel(o))}</span>
+                <span class="q">${o.qty > 0 ? qtyShort(o) : '—'}</span>
+                <span class="k">${o.qty > 0 ? r0(kcalOf(o)) + ' kcal · ' + r0(protOf(o)) + ' g' : '0 kcal'}</span>
+              </button>`).join('')}
+          </div>
+          ${so && so.qty > 0 ? `
+          <div class="stepper">
+            <button class="btn" data-step="${s.id}|-1" aria-label="Moins de ${esc(optLabel(so))}">−</button>
+            <span>${optEmo(so)} ${esc(optLabel(so))} <b>${qtyLong(so)}</b>${s === fit && rec.fit && B ? ' <small>🎯 auto</small>' : ''}</span>
+            <button class="btn" data-step="${s.id}|1" aria-label="Plus de ${esc(optLabel(so))}">+</button>
+          </div>` : ''}
+        </div>`;
+    };
+
+    bg.innerHTML = `
+      <div class="modal sheet" role="dialog" aria-label="${esc(recName(rec))}">
+        <div class="sh-head">
+          <span class="sh-emo" aria-hidden="true">${recEmo(rec)}</span>
+          <div class="sh-ttl">
+            <small>${cat ? esc((cat.emo || '🍽️') + ' ' + cat.nom) : ''}${B ? ' · budget ' + r0(B) + ' kcal' : ''}</small>
+            <h3>${esc(recName(rec))}</h3>
+          </div>
+          <button class="li-x" data-close aria-label="Fermer">✕</button>
+        </div>
+
+        ${others.length > 1 ? `<div class="sh-meals" role="tablist">${others.map(r=>{
+            if(isFormule(r)) syncFormule(r);
+            return `<button class="mchip ${r.id === rec.id ? 'on' : ''}" data-meal="${r.id}" aria-pressed="${r.id === rec.id}">
+              <span aria-hidden="true">${recEmo(r)}</span> ${esc(recName(r))} <small>${r0(recipeTotals(r).kcal)}</small></button>`; }).join('')}</div>` : ''}
+
+        <div class="sh-sum">
+          <div class="sh-nums">
+            <div><b>${r0(t.kcal)}</b><span>kcal</span></div>
+            <div><b>${r0(t.prot)}</b><span>g prot</span></div>
+            ${wMl > 0 ? `<div><b>${wMl}</b><span>ml d’eau</span></div>` : ''}
+          </div>
+          ${B ? `
+            <div class="gauge sh-g"><i class="${bd.cls}" style="width:${Math.min(100, t.kcal / (B * 1.25) * 100)}%"></i><span class="tick" style="left:80%"></span></div>
+            <div class="sh-badge ${bd.cls}">${bd.long}</div>` : ''}
+        </div>
+
+        ${formule ? rec.slots.map(slotHtml).join('') : `
+          <div class="ings">${rec.items.map(it=>`
+            <div class="ing"><span class="e" aria-hidden="true">${optEmo(it)}</span><span class="n">${esc(shortNom(it))}</span>
+              <span class="q">${qtyLong(it)}</span><span class="k">${r0(kcalOf(it))} kcal</span></div>`).join('')}</div>`}
+
+        ${formule && (rec.base || []).length ? `<div class="sh-base"><small>Toujours dedans</small>
+          ${rec.base.map(it=>`<span>${optEmo(it)} ${esc(shortNom(it))} ${qtyLong(it)}</span>`).join('')}</div>` : ''}
+
+        ${ici.length ? `<div class="small muted" style="margin-top:10px">Déjà compté ${day === todayKey() ? 'aujourd’hui' : 'ce jour-là'} :
+          ${ici.map(e=>esc(e.vlabel || recName(rec)) + (e.count > 1 ? ' ×' + e.count : '')).join(' · ')}</div>` : ''}
+
+        <div class="sh-foot">
+          <button class="btn primary big" data-eatnow>✓ J’ai mangé ça · ${r0(t.kcal)} kcal</button>
+          <button class="btn" data-editrec aria-label="Modifier la recette" title="Modifier la recette">✏️</button>
+        </div>
+      </div>`;
+    bg.firstElementChild.scrollTop = prevScroll;
+
+    bg.querySelector('[data-close]').addEventListener('click', close);
+    bg.querySelectorAll('[data-meal]').forEach(b=>b.addEventListener('click', ()=>{
+      curId = b.dataset.meal;
+      if(cat){ setBlockSel(cat.id, curId); Store.save(); }
+      draw();
+    }));
+    bg.querySelectorAll('[data-tile]').forEach(b=>b.addEventListener('click', ()=>{
+      const [sid, oid] = b.dataset.tile.split('|');
+      const s = rec.slots.find(x=>x.id===sid);
+      if(!s || s.sel === oid) return;
+      s.sel = oid; syncFormule(rec); saveRec(rec);
+    }));
+    bg.querySelectorAll('[data-step]').forEach(b=>b.addEventListener('click', ()=>{
+      const [sid, dir] = b.dataset.step.split('|');
+      const s = rec.slots.find(x=>x.id===sid);
+      const o = s && selOpt(s);
+      if(!o || !(o.qty > 0)) return;
+      const k = +dir;
+      if(o.unitG){ o.units = Math.max(1, (o.units || 1) + k); o.qty = o.units * o.unitG; }
+      else if(o.ml && o.density){ const st = o.ml >= 100 ? 50 : 10; o.ml = Math.max(st, Math.round(o.ml / st) * st + k * st); o.qty = o.ml * o.density; }
+      else { const st = o.qty >= 100 ? 10 : 5; o.qty = Math.max(st, Math.round(o.qty / st) * st + k * st); }
+      if(s === fit && rec.fit){ rec.fit = false; toast('🎯 Calage auto coupé : tu règles à la main'); }
+      if(matches(s) && !o.fixe) s.target = slotVal(s, o);
+      syncFormule(rec); saveRec(rec);
+    }));
+    const fb = bg.querySelector('[data-fit]');
+    if(fb) fb.addEventListener('click', ()=>{
+      rec.fit = !rec.fit;
+      if(!rec.fit){ const o = selOpt(fit); if(o) fit.target = slotVal(fit, o); }
+      syncFormule(rec); saveRec(rec);
+    });
+    bg.querySelector('[data-eatnow]').addEventListener('click', ()=>{ close(); bumpRecipe(rec.id, +1); });
+    bg.querySelector('[data-editrec]').addEventListener('click', ()=>{ close(); if(formule) editFormule(rec.id); else editRecipe(rec.id); });
+  }
+  draw();
 }
 
 /* ---- médiane des 7 derniers jours (jours saisis, aujourd'hui exclu) ---- */
@@ -717,10 +940,10 @@ function median7(){
   return {kcal: vals.length % 2 ? vals[m] : (vals[m-1] + vals[m]) / 2, n: vals.length};
 }
 
-/* ---- pack de départ (profil principal uniquement, sur demande) ---- */
-function addPack(){
+/* ---- pack de départ : 6 plats (assets/pack.js) ---- */
+function insertPack(){
   const P = window.REPAS_PACK;
-  if(!P){ alert('Pack indisponible.'); return; }
+  if(!P) return 0;
   const d = Store.data;
   let cat = d.mealCats.find(c=>/matin|petit/i.test(c.nom));
   if(!cat){ cat = {id:uid(), nom:'Matin'}; d.mealCats.unshift(cat); d.mealCatsUpdatedAt = nowIso(); }
@@ -743,11 +966,63 @@ function addPack(){
   }
   d.settings = d.settings || {};
   d.settings.packRepas = nowIso();
+  return n;
+}
+
+/* ---- rangement en journée type (profil principal, sur demande) ----
+   Matin 11 % · Matinée 30 % · Midi 33 % · Soir 26 % de la cible = 100 %.
+   À 2 700 kcal : 297 · 810 · 891 · 702 — les plats du pack tombent dedans. */
+function organizeDay(){
+  const d = Store.data;
+  d.settings = d.settings || {};
+  if(!d.recipes.some(r=>!r.deleted && isFormule(r))) insertPack();
+  const cats = d.mealCats;
+  const make = nom => { const c = {id:uid(), nom}; cats.push(c); return c; };
+  const matin = cats.find(c=>/matin|petit/i.test(c.nom) && !/matin[ée]e/i.test(c.nom)) || make('Matin');
+  const midi  = cats.find(c=>c.id==='mc1') || make('Midi');
+  const bonus = cats.find(c=>c.id==='mc2') || make('Rattrapage');
+  const matinee = {id:uid(), nom:'Matinée'}, soir = {id:uid(), nom:'Soir'};
+  Object.assign(matin,   {nom:'Matin',      emo:'🌅', part:0.11});
+  Object.assign(matinee, {emo:'🥤', part:0.30});
+  Object.assign(midi,    {nom:'Midi',       emo:'☀️', part:0.33});
+  Object.assign(soir,    {emo:'🌙', part:0.26});
+  Object.assign(bonus,   {nom:'Rattrapage', emo:'🍫', part:null});
+  d.mealCats = [matin, matinee, midi, soir, bonus, ...cats.filter(c=>![matin, midi, bonus].includes(c))];
+  d.mealCatsUpdatedAt = nowIso();
+
+  const live = d.recipes.filter(r=>!r.deleted);
+  const move = (re, cat, fit) => {
+    const hits = live.filter(r=>re.test(r.nom));
+    for(const r of hits){
+      r.cat = cat.id;
+      if(fit && isFormule(r)){
+        r.fit = true;
+        const s = r.slots.find(x=>x.match==='kcal');
+        const pates = s && s.options.find(o=>/pates/.test(norm(o.label || o.nom)));
+        if(pates){ s.min = 150 * pates.kcal100 / 100; s.max = 200 * pates.kcal100 / 100; }   // 150 à 200 g crus
+      }
+      r.updatedAt = nowIso();
+    }
+    return hits[0] || null;
+  };
+  const sel = {};
+  const pick = (cat, r) => { if(r) sel[cat.id] = r.id; };
+  pick(matin,   move(/Tartines banane/, matin));
+  move(/smoothie/i, matinee);
+  pick(matinee, move(/Smoothie à emporter/, matinee));
+  move(/Crêpes œufs\+/, matinee);
+  pick(midi,    move(/Gamelle midi/, midi, true));
+  pick(soir,    move(/Dîner maison/, soir, true));
+  move(/Bol de skyr/, bonus);
+  d.settings.blockSel = Object.assign({}, d.settings.blockSel || {}, sel);
+  d.settings.journee = nowIso();
   Store.save(); render();
-  toast('✨ ' + n + ' repas ajoutés — touche une option pour changer (pâtes ↔ riz, poulet ↔ steak…)');
+  const T = dayTarget();
+  toast('🗓️ Journée rangée : un plat par bloc ≈ ' + (T ? r0(T) : '') + ' kcal');
 }
 
 /* ---- rendu principal ---- */
+let orgOpen = false;
 function render(){
   const j = ensureDay(day);
   const side = document.getElementById('rSide');
@@ -755,190 +1030,258 @@ function render(){
   const page = document.getElementById('page-repas');
   const tdee = Store.data.tdee;
   const targets = (window.TDEE && tdee) ? window.TDEE.targets(tdee) : null;
+  const T = targets ? targets.kcal : null;
   const tot = dayTotals(j);
   const isToday = day === todayKey();
+  const cats = Store.data.mealCats;
+  const recById = Object.fromEntries(Store.data.recipes.map(r=>[r.id, r]));
+  const blockOfEntry = e => { const r = recById[e.recipeId]; return r ? catIdOf(r) : null; };
 
-  /* médiane des 7 derniers jours : l'objectif se juge sur la semaine, pas sur un jour */
+  /* --- blocs : mangé, prévu --- */
+  let planned = 0, anyBudget = false;
+  const blocks = cats.map(c=>{
+    const recs = blockRecipes(c);
+    recs.forEach(r=>{ if(isFormule(r)) syncFormule(r); });   // affichage : rien n'est enregistré ici
+    const eaten = j.eaten.filter(e=>e.type==='recipe' && blockOfEntry(e)===c.id);
+    const eatenK = eaten.reduce((a,e)=>a + e.kcal * e.count, 0);
+    const B = blockBudget(c.id);
+    const sel = blockSel(c, recs);
+    if(B){ anyBudget = true; planned += eaten.length ? eatenK : (sel ? recipeTotals(sel).kcal : 0); }
+    else planned += eatenK;
+    return {c, recs, eaten, eatenK, B, sel};
+  });
+  const orphans = j.eaten.filter(e=>e.type==='recipe' && !blockOfEntry(e));
+  const extras  = j.eaten.filter(e=>e.type==='food');
+  planned += [...orphans, ...extras].reduce((a,e)=>a + e.kcal * e.count, 0);
+  const todo = blocks.filter(b=>b.B && !b.eaten.length && b.sel);
+
+  /* --- médiane 7 jours --- */
   const med = median7();
   const medLine = med ? (()=>{
-    const ok = targets && med.kcal >= targets.kcal * 0.98;
-    return `<div class="small" style="margin-top:8px;color:${!targets ? 'var(--muted)' : ok ? 'var(--good)' : 'var(--warn)'}">📊 Médiane des 7 derniers jours : <b>${r0(med.kcal)} kcal</b>`
-      + (targets ? ` · cible ${r0(targets.kcal)} ${ok ? '✅' : '(−' + r0(targets.kcal - med.kcal) + ')'}` : '')
-      + ` <span class="muted">· ${med.n} jour${med.n>1?'s':''} saisi${med.n>1?'s':''}</span></div>`;
+    const ok = T && med.kcal >= T * 0.98;
+    return `<div class="ds-line" style="color:${!T ? 'var(--muted)' : ok ? 'var(--good)' : 'var(--warn)'}">📊 Médiane 7 jours : <b>${r0(med.kcal)} kcal</b>`
+      + (T ? ` ${ok ? '✅' : '(−' + r0(T - med.kcal) + ')'}` : '') + ` <span class="muted">· ${med.n} j saisis</span></div>`;
   })() : '';
 
-  /* jauges */
-  let gauges;
+  /* --- résumé du jour --- */
+  let summary;
   if(targets){
-    const pk = Math.min(100, tot.kcal/targets.kcal*100);
-    const rest = targets.kcal - tot.kcal;
-    /* Barre protéines : remplie par rapport au besoin MAX, repère (tick) au niveau du min.
-       Bleu = sous le min · vert = dans la zone min–max · orange = au-delà du max. */
-    const underMin = tot.prot < targets.protMin;
-    const overMax  = tot.prot > targets.protMax;
-    const pp = Math.min(100, tot.prot/targets.protMax*100);
-    const minPos = targets.protMin/targets.protMax*100;
+    const pct = Math.round(tot.kcal / T * 100);
+    const pk = Math.min(100, tot.kcal / T * 100);
+    const pplan = Math.min(100, planned / T * 100);
+    const pb = anyBudget ? budgetBadge(planned, T) : null;
+    const underMin = tot.prot < targets.protMin, overMax = tot.prot > targets.protMax;
+    const pp = Math.min(100, tot.prot / targets.protMax * 100);
+    const minPos = targets.protMin / targets.protMax * 100;
     const protColor = underMin ? 'var(--line)' : overMax ? 'var(--warn)' : 'var(--good)';
-    const protMsg = underMin ? 'encore '+r1(targets.protMin-tot.prot)+' g pour le min'
-                  : overMax  ? '⚠️ +'+r1(tot.prot-targets.protMax)+' g au-delà du repère'
-                  : 'dans la zone 👌';
-    gauges = `
-      <div class="card" style="position:sticky;top:0;z-index:10">
-        <div class="gauge"><i style="width:${pk}%" class="${tot.kcal>targets.kcal?'over':''}"></i></div>
-        <div class="gauge-l"><span>🔥 <b style="color:var(--text)">${r0(tot.kcal)}</b> / ${r0(targets.kcal)} kcal</span>
-          <span>${rest>=0 ? r0(rest)+' restantes' : '⚠️ +'+r0(-rest)+' au-dessus'}</span></div>
-        <div class="gauge" style="margin-top:8px">
-          <i style="width:${pp}%;background:${protColor}"></i>
-          <span class="tick" style="left:${minPos}%"></span>
+    summary = `
+      <div class="card daysum">
+        <div class="ds-top">
+          <div class="ds-ring" style="--p:${Math.min(100, pct)}" aria-hidden="true"><span>${pct}<small>%</small></span></div>
+          <div class="ds-main">
+            <div class="ds-k"><b>${r0(tot.kcal)}</b> <span>/ ${r0(T)} kcal</span></div>
+            <div class="ds-sub">${tot.kcal <= T ? 'encore ' + r0(T - tot.kcal) + ' kcal' : '⚠️ ' + r0(tot.kcal - T) + ' kcal au-dessus'} ·
+              🥩 <b>${r0(tot.prot)}</b> g prot ${underMin ? '' : '✅'}</div>
+          </div>
         </div>
-        <div class="gauge-l"><span>🥩 <b style="color:var(--text)">${r1(tot.prot)}</b> / ${r0(targets.protMax)} g prot · min ${r0(targets.protMin)} ${underMin?'':'✅'}</span>
-          <span class="muted">${protMsg}</span></div>
+        <div class="gauge dual" title="Plein : mangé · clair : prévu"><i class="plan" style="width:${pplan}%"></i><i class="${tot.kcal > T ? 'over' : ''}" style="width:${pk}%"></i></div>
+        ${anyBudget ? `<div class="ds-line ${pb.cls}">🗓️ ${todo.length ? 'En suivant tes blocs, tu finis à' : 'Journée complète :'} <b>${r0(planned)} kcal</b> ${pb.cls === 'ok' ? '✅' : pb.cls === 'over' ? '⬆️ +' + r0(planned - T) : '⬇️ −' + r0(T - planned)}</div>` : ''}
+        <div class="gauge" style="margin-top:10px;height:8px"><i style="width:${pp}%;background:${protColor}"></i><span class="tick" style="left:${minPos}%"></span></div>
+        <div class="gauge-l"><span>🥩 protéines ${r0(tot.prot)} / ${r0(targets.protMax)} g · min ${r0(targets.protMin)}</span>
+          <span>${underMin ? 'encore ' + r0(targets.protMin - tot.prot) + ' g' : overMax ? 'au-delà du repère' : 'dans la zone 👌'}</span></div>
         ${medLine}
       </div>`;
   } else {
-    gauges = `<div class="card"><div class="small muted">💡 Configure ton TDEE (onglet 🔥) pour voir tes jauges d'objectif kcal/protéines.</div>
-      <div class="gauge-l" style="margin-top:6px"><span>🔥 <b style="color:var(--text)">${r0(tot.kcal)}</b> kcal</span>
-      <span>🥩 <b style="color:var(--text)">${r1(tot.prot)}</b> g prot</span></div>${medLine}</div>`;
+    summary = `<div class="card daysum"><div class="small muted">💡 Remplis 🔥 TDEE pour avoir ta cible et des budgets par bloc.</div>
+      <div class="ds-k" style="margin-top:8px"><b>${r0(tot.kcal)}</b> <span>kcal · ${r1(tot.prot)} g prot</span></div>${medLine}</div>`;
   }
 
-  /* extras du jour (aliments ponctuels) */
-  const extras = j.eaten.filter(e=>e.type==='food');
-  const extrasHtml = extras.length ? `
+  /* --- hors plan : extras + plats supprimés --- */
+  const horsPlan = [...orphans, ...extras];
+  const extrasHtml = horsPlan.length ? `
     <div class="card">
-      <h2>🍴 Extras ${isToday?"d'aujourd'hui":'du '+esc(labelForKey(day,false))}</h2>
+      <h2>🍴 Hors plan ${isToday ? "aujourd'hui" : 'le ' + esc(labelForKey(day, false))}</h2>
       <div class="list">
-        ${extras.map(e=>`
+        ${horsPlan.map(e=>`
           <div class="li-row">
             <div class="grow"><div class="name">${esc(e.nom)}</div>
-              <div class="sub">${e.count>1?'×'+e.count+' · ':''}${esc(qtyText(e))}</div></div>
-            <div class="val">${r0(e.kcal*e.count)} <small>kcal</small><br><span class="small" style="font-weight:400">${r1(e.prot*e.count)} g prot</span></div>
-            <button class="li-x" data-delextra="${e.id}">✕</button>
+              <div class="sub">${e.count > 1 ? '×' + e.count + ' · ' : ''}${e.type === 'food' ? esc(qtyText(e)) : 'plat supprimé'}</div></div>
+            <div class="val">${r0(e.kcal * e.count)} <small>kcal</small></div>
+            <button class="li-x" ${e.type === 'food' ? `data-delextra="${e.id}"` : `data-undo="${e.recipeId}|${e.id}"`} aria-label="Retirer ${esc(e.nom)}">✕</button>
           </div>`).join('')}
       </div>
     </div>` : '';
 
-  /* bibliothèque par catégories */
-  const recipes = Store.data.recipes.filter(r=>!r.deleted);
-  const catsHtml = Store.data.mealCats.map(c=>{
-    const meals = recipes.filter(r=>r.cat===c.id || (!r.cat && c===Store.data.mealCats[0]));
-    return `
-    <div class="card">
-      <div class="row" style="margin-bottom:6px">
-        <h2 style="margin:0" data-rencat="${c.id}" title="Renommer">${esc(c.nom)} <span class="muted small">✎</span></h2>
-        <button class="li-x" data-delcat="${c.id}" title="Supprimer la catégorie">🗑</button>
-      </div>
-      <div class="list">
-        ${meals.length ? meals.map(rec=>{
-          const formule = isFormule(rec);
-          if(formule) syncFormule(rec);            // affichage seulement : rien n'est enregistré ici
-          const t = recipeTotals(rec);
-          const n = eatenCount(j, rec.id);
-          const fHtml = formule ? `
-            <div class="fslots">
-              ${rec.slots.map(s=>`
-                <div class="fslot"><span class="fslot-l">${esc(s.nom)}</span>
-                  ${s.options.map(o=>`<button class="fchip ${o.id===s.sel?'on':''}" data-fopt="${rec.id}|${s.id}|${o.id}"
-                     aria-pressed="${o.id===s.sel}" aria-label="${esc(s.nom)} : ${esc(optLabel(o))}${qtyShort(o)?' '+qtyShort(o):''}${o.id===s.sel?' (choisi — toucher pour régler la quantité)':''}">${esc(optLabel(o))}${
-                       qtyShort(o) ? ` <small>${qtyShort(o)}</small>` : ''}${o.id===s.sel && (o.kcal100>0||o.prot100>0) ? ' <small>✎</small>' : ''}</button>`).join('')}
-                </div>`).join('')}
-              ${n ? `<div class="small muted" style="margin-top:2px">Compté : ${j.eaten.filter(x=>x.type==='recipe'&&x.recipeId===rec.id)
-                     .map(x=>esc(x.vlabel || x.nom) + ' ×' + x.count).join(' · ')}</div>` : ''}
-            </div>` : '';
-          return `
-          <div class="li-row ${n?'sel':''} ${formule?'formule':''}">
-            <div class="grow" data-edit="${rec.id}" title="Modifier">
-              <div class="name">${esc(rec.nom)}</div>
-              <div class="sub">${r0(t.kcal)} kcal · ${r1(t.prot)} g prot${
-                (()=>{ const m=window.Water.mode(); if(m==='off') return '';
-                       const ml=r0(waterOfItems(rec.items,m)); return ml>0 ? ' · 💧 '+ml+' ml' : ''; })()
-              }</div>
-            </div>
-            ${n?`<button class="btn" data-minus="${rec.id}" style="min-width:44px;padding:6px" aria-label="Retirer une portion de ${esc(rec.nom)}">−</button>
-                 <b style="min-width:26px;text-align:center" aria-label="${n} portion(s)">×${n}</b>`:''}
-            <button class="btn ${n?'':'primary'}" data-plus="${rec.id}" style="min-width:48px;padding:6px 10px" aria-label="Ajouter une portion de ${esc(rec.nom)}">＋</button>
-            ${fHtml}
-          </div>`; }).join('')
-        : '<div class="empty" style="padding:14px 4px"><span class="emo">🍳</span>Aucun plat ici — crée le premier ci-dessous.</div>'}
-      </div>
-      <div style="display:flex;gap:6px;margin-top:8px">
-        <button class="btn" data-newmeal="${c.id}" style="flex:1">+ Nouveau plat</button>
-        <button class="btn" data-newformule="${c.id}" style="flex:1" title="Un plat avec des choix : pâtes ou riz, poulet ou steak…">+ Repas modulable</button>
-      </div>
-    </div>`;
-  }).join('');
-
+  /* --- carte de rangement (profil principal, une fois) --- */
   const st = Store.data.settings || {};
-  const showPack = Store.activeId === 'p1' && window.REPAS_PACK && !st.packRepas && !st.packRepasNon
-                   && !recipes.some(isFormule);
-  const packHtml = showPack ? `
-    <div class="card" style="outline:1.5px solid var(--accent)">
-      <h2 style="margin-top:0">✨ Tes repas, version modulable</h2>
-      <div class="small" style="line-height:1.5">6 repas prêts, calibrés sur ce que tu manges : gamelle du midi, dîner, smoothie à emporter, tartines banane, bol de skyr, crêpes.
-        Dans la gamelle et le dîner, un tap passe des pâtes au riz ou aux gnocchis (grammes recalculés pour garder les mêmes kcal), ou du poulet au steak, aux œufs, au saumon… (mêmes protéines).
-        <br><span class="muted">Tes plats actuels ne sont pas touchés.</span></div>
-      <div style="display:flex;gap:8px;margin-top:10px">
-        <button class="btn primary" id="rPackAdd" style="flex:2">Ajouter les 6 repas</button>
-        <button class="btn" id="rPackNo" style="flex:1">Non merci</button>
+  const parts = [0.11, 0.30, 0.33, 0.26];
+  const setupHtml = (Store.activeId === 'p1' && T && !cats.some(c=>c.part > 0) && !st.journeeNon) ? `
+    <div class="card setup">
+      <div class="setup-h"><span aria-hidden="true">🗓️</span><h2>Range ta journée en blocs</h2></div>
+      <div class="setup-blocks">
+        ${['🌅 Matin', '🥤 Matinée', '☀️ Midi', '🌙 Soir'].map((n, i)=>`<div><span>${n}</span><b>≈ ${r0(parts[i] * T)}</b></div>`).join('')}
+      </div>
+      <div class="small" style="line-height:1.5;margin-top:8px">Un plat par bloc = <b>${r0(T)} kcal</b>, ton quota. Tu touches un plat pour changer les aliments, et tu vois tout de suite s’il rentre dans le budget.
+        Le midi et le soir, les pâtes s’ajustent toutes seules au budget (entre 150 et 200 g).
+        <span class="muted">Rien n’est supprimé : tes plats sont juste rangés.</span></div>
+      <div style="display:flex;gap:8px;margin-top:12px">
+        <button class="btn primary" id="rSetup" style="flex:2">Ranger ma journée</button>
+        <button class="btn" id="rSetupNo" style="flex:1">Plus tard</button>
       </div>
     </div>` : '';
 
-  side.innerHTML = gauges + extrasHtml;
-  lib.innerHTML = packHtml + catsHtml + `
-    <div style="display:flex;gap:8px">
-      <button class="btn ghost" id="rAddCat" style="flex:1">+ Catégorie</button>
-      <button class="btn ghost" id="rAddExtra" style="flex:1">🍴 + Extra (aliment ponctuel)</button>
-    </div>`;
+  /* --- blocs --- */
+  const blockHtml = (b, idx)=>{
+    const {c, recs, eaten, eatenK, B, sel} = b;
+    const bonus = !B;
+    const done = eaten.length > 0;
+    const eatenHtml = eaten.map(e=>`
+      <div class="blk-eaten"><span class="t">✓ ${esc(e.nom)}${e.count > 1 ? ' ×' + e.count : ''}</span><b>${r0(e.kcal * e.count)}</b>
+        <button class="li-x" data-undo="${e.recipeId}|${e.id}" aria-label="Annuler ${esc(e.nom)}" title="Annuler">↩︎</button></div>`).join('');
+    let body = '';
+    if(!recs.length){
+      body = `<div class="small muted" style="padding:6px 2px">Aucun plat ici. <button class="linkbtn" data-newmeal="${c.id}">+ en créer un</button></div>`;
+    } else if(bonus){
+      body = `<div class="minis">${recs.map(r=>{ const t = recipeTotals(r); return `
+        <div class="mini">
+          <button class="mini-open" data-open="${r.id}|${c.id}"><span class="e" aria-hidden="true">${recEmo(r)}</span>
+            <span class="n">${esc(recName(r))}</span><span class="k">${r0(t.kcal)} kcal · ${r0(t.prot)} g</span></button>
+          <button class="mini-add" data-eat="${r.id}" aria-label="J’ai mangé ${esc(recName(r))}">＋</button>
+        </div>`; }).join('')}</div>`;
+    } else if(!done && sel){
+      const t = recipeTotals(sel);
+      const bd = budgetBadge(t.kcal, B);
+      body = `
+        <button class="meal" data-open="${sel.id}|${c.id}" aria-label="Ouvrir ${esc(recName(sel))} pour changer les aliments">
+          <span class="meal-emo" aria-hidden="true">${recEmo(sel)}</span>
+          <span class="meal-txt"><span class="meal-n">${esc(recName(sel))}</span><span class="meal-c">${comboHtml(sel)}</span></span>
+          <span class="meal-k"><b>${r0(t.kcal)}</b><small>kcal</small><span class="pill ${bd.cls}">${bd.txt}</span></span>
+        </button>
+        <div class="blk-act">
+          <button class="btn primary" data-eat="${sel.id}">✓ Mangé</button>
+          <button class="btn" data-open="${sel.id}|${c.id}">${isFormule(sel) || recs.length > 1 ? '🔁 Changer' : '👀 Voir'}</button>
+        </div>`;
+    } else if(done){
+      body = `<button class="linkbtn" data-open="${(sel || recs[0]).id}|${c.id}">+ autre chose dans ce bloc</button>`;
+    }
+    return `
+      <section class="blk ${done ? 'done' : ''} ${bonus ? 'bonus' : ''}" style="--i:${idx}">
+        <div class="blk-h">
+          <span class="blk-emo" aria-hidden="true">${esc(c.emo || '🍽️')}</span>
+          <div class="blk-t"><b>${esc(c.nom)}</b><small>${!bonus ? 'budget ≈ ' + r0(B) + ' kcal' : anyBudget ? 'en plus : faim, rattrapage' : 'touche ＋ quand c’est mangé'}</small></div>
+          ${done && !bonus ? `<span class="blk-ok">✅ ${r0(eatenK)}</span>` : ''}
+        </div>
+        ${eatenHtml}
+        ${body}
+      </section>`;
+  };
 
-  /* listeners (sur toute la page : jauges à gauche, bibliothèque à droite) */
+  /* --- organiser : budgets, noms, ordre, plats --- */
+  const sumParts = cats.reduce((a,c)=>a + (c.part > 0 ? c.part : 0), 0);
+  const orgHtml = `
+    <details class="card org" ${orgOpen ? 'open' : ''}>
+      <summary><span>🗂️ Organiser mes blocs et mes plats</span><small>budgets, noms, ordre, recettes</small></summary>
+      ${T && sumParts ? `<div class="small ${Math.abs(sumParts - 1) <= 0.02 ? '' : 'warnt'}" style="margin:6px 2px 10px">Total des budgets : <b>${r0(sumParts * T)}</b> / ${r0(T)} kcal ${Math.abs(sumParts - 1) <= 0.02 ? '✅' : '— ajuste pour tomber sur ta cible'}</div>` : ''}
+      ${blocks.map(({c, recs, B}, i)=>`
+        <div class="org-blk">
+          <div class="org-h">
+            <button class="org-emo" data-cemo="${c.id}" aria-label="Changer l’icône de ${esc(c.nom)}">${esc(c.emo || '🍽️')}</button>
+            <button class="org-nom" data-rencat="${c.id}">${esc(c.nom)} <span class="muted">✎</span></button>
+            <button class="pill" data-cbud="${c.id}">${B ? '≈ ' + r0(B) + ' kcal' : T ? 'sans budget' : '—'} ✎</button>
+            ${i > 0 ? `<button class="li-x" data-cup="${c.id}" aria-label="Monter ${esc(c.nom)}">↑</button>` : ''}
+            <button class="li-x" data-delcat="${c.id}" aria-label="Supprimer le bloc ${esc(c.nom)}">🗑</button>
+          </div>
+          ${recs.map(r=>{ const t = recipeTotals(r); return `
+            <button class="org-rec" data-edit="${r.id}"><span aria-hidden="true">${recEmo(r)}</span><span class="n">${esc(recName(r))}${isFormule(r) ? ' <small class="muted">modulable</small>' : ''}</span>
+              <span class="k">${r0(t.kcal)} kcal</span><span class="muted" aria-hidden="true">✎</span></button>`; }).join('')}
+          <div class="org-add">
+            <button class="btn" data-newmeal="${c.id}">+ Plat</button>
+            <button class="btn" data-newformule="${c.id}">+ Repas modulable</button>
+          </div>
+        </div>`).join('')}
+      <button class="btn ghost" id="rAddCat" style="width:100%;margin-top:8px">+ Bloc</button>
+    </details>`;
+
+  side.innerHTML = summary + extrasHtml;
+  lib.innerHTML = setupHtml + `<div class="blocks">${blocks.map(blockHtml).join('')}</div>
+    <button class="btn ghost" id="rAddExtra" style="width:100%;margin:2px 0 12px">🍴 Ajouter un aliment hors plan</button>` + orgHtml;
+
+  /* --- listeners --- */
   const el = page;
-  el.querySelectorAll('[data-plus]').forEach(b=>b.addEventListener('click', ()=>bumpRecipe(b.dataset.plus, +1)));
-  el.querySelectorAll('[data-minus]').forEach(b=>b.addEventListener('click', ()=>bumpRecipe(b.dataset.minus, -1)));
+  el.querySelectorAll('[data-eat]').forEach(b=>b.addEventListener('click', ()=>bumpRecipe(b.dataset.eat, +1)));
+  el.querySelectorAll('[data-undo]').forEach(b=>b.addEventListener('click', ()=>{
+    const [rid, eid] = b.dataset.undo.split('|');
+    if(Store.data.recipes.some(r=>r.id===rid)) bumpRecipe(rid, -1, eid);
+    else { const jd = ensureDay(day); window.Water.removeAll(day, eid); jd.eaten = jd.eaten.filter(e=>e.id!==eid); touchDay(); render(); }
+  }));
+  el.querySelectorAll('[data-open]').forEach(b=>b.addEventListener('click', ()=>{
+    const [rid, cid] = b.dataset.open.split('|'); openMeal(rid, cid);
+  }));
   el.querySelectorAll('[data-edit]').forEach(d=>d.addEventListener('click', ()=>{
     const r = Store.data.recipes.find(x=>x.id===d.dataset.edit);
     if(isFormule(r)) editFormule(r.id); else editRecipe(d.dataset.edit);
   }));
   el.querySelectorAll('[data-newmeal]').forEach(b=>b.addEventListener('click', ()=>editRecipe(null, b.dataset.newmeal)));
   el.querySelectorAll('[data-newformule]').forEach(b=>b.addEventListener('click', ()=>editFormule(null, b.dataset.newformule)));
-  el.querySelectorAll('[data-fopt]').forEach(b=>b.addEventListener('click', ()=>{
-    const [rid, sid, oid] = b.dataset.fopt.split('|'); pickOption(rid, sid, oid);
-  }));
-  const pAdd = el.querySelector('#rPackAdd');
-  if(pAdd) pAdd.addEventListener('click', addPack);
-  const pNo = el.querySelector('#rPackNo');
-  if(pNo) pNo.addEventListener('click', ()=>{
+  const org = el.querySelector('details.org');
+  if(org) org.addEventListener('toggle', ()=>{ orgOpen = org.open; });
+  const su = el.querySelector('#rSetup');
+  if(su) su.addEventListener('click', organizeDay);
+  const sn = el.querySelector('#rSetupNo');
+  if(sn) sn.addEventListener('click', ()=>{
     Store.data.settings = Store.data.settings || {};
-    Store.data.settings.packRepasNon = nowIso(); Store.save(); render();
+    Store.data.settings.journeeNon = nowIso(); Store.save(); render();
+    toast('OK — tu pourras régler des budgets dans « Organiser » en bas');
   });
   el.querySelectorAll('[data-delextra]').forEach(b=>b.addEventListener('click', ()=>{
     const jd = ensureDay(day);                       // re-résolu au clic
     const rendu = window.Water.removeAll(day, b.dataset.delextra);
     jd.eaten = jd.eaten.filter(e=>e.id!==b.dataset.delextra);
     touchDay(); render(); window.Water.refresh();
-    toast('🗑 Extra retiré' + (rendu>0 ? ' · 💧 −' + rendu + ' ml' : ''));
+    toast('🗑 Retiré' + (rendu>0 ? ' · 💧 −' + rendu + ' ml' : ''));
   }));
+  const catsChanged = ()=>{ Store.data.mealCatsUpdatedAt = nowIso(); Store.save(); render(); };
   el.querySelectorAll('[data-rencat]').forEach(h=>h.addEventListener('click', ()=>{
     const c = Store.data.mealCats.find(x=>x.id===h.dataset.rencat);
-    const v = prompt('Nom de la catégorie :', c.nom);
-    if(v && v.trim()){ c.nom=v.trim(); Store.data.mealCatsUpdatedAt=nowIso(); Store.save(); render(); }
+    const v = prompt('Nom du bloc :', c.nom);
+    if(v && v.trim()){ c.nom = v.trim(); catsChanged(); }
+  }));
+  el.querySelectorAll('[data-cemo]').forEach(h=>h.addEventListener('click', ()=>{
+    const c = Store.data.mealCats.find(x=>x.id===h.dataset.cemo);
+    const v = prompt('Icône du bloc (un emoji) :', c.emo || '🍽️');
+    if(v && v.trim()){ c.emo = Array.from(v.trim()).slice(0, 2).join(''); catsChanged(); }
+  }));
+  el.querySelectorAll('[data-cbud]').forEach(h=>h.addEventListener('click', ()=>{
+    const c = Store.data.mealCats.find(x=>x.id===h.dataset.cbud);
+    if(!T){ alert('Remplis d’abord 🔥 TDEE : le budget d’un bloc est une part de ta cible du jour.'); return; }
+    const cur = c.part > 0 ? r0(c.part * T) : '';
+    const v = prompt(`Budget du bloc « ${c.nom} » en kcal (ta cible du jour : ${r0(T)}).\nVide = bloc « en plus », sans budget.`, cur);
+    if(v === null) return;
+    const n = parseFloat(String(v).replace(',', '.'));
+    if(String(v).trim() === '') c.part = null;
+    else if(!Number.isFinite(n) || n <= 0 || n > T){ alert('Budget invalide.'); return; }
+    else c.part = n / T;
+    catsChanged();
+  }));
+  el.querySelectorAll('[data-cup]').forEach(b=>b.addEventListener('click', ()=>{
+    const L = Store.data.mealCats, i = L.findIndex(x=>x.id===b.dataset.cup);
+    if(i > 0){ [L[i-1], L[i]] = [L[i], L[i-1]]; catsChanged(); }
   }));
   el.querySelectorAll('[data-delcat]').forEach(b=>b.addEventListener('click', ()=>{
     const c = Store.data.mealCats.find(x=>x.id===b.dataset.delcat);
     const used = Store.data.recipes.some(r=>!r.deleted && r.cat===c.id);
-    if(used){ alert('Cette catégorie contient des plats — déplace-les ou supprime-les d\'abord.'); return; }
-    if(Store.data.mealCats.length<=1){ alert('Il faut au moins une catégorie.'); return; }
-    if(!confirm(`Supprimer la catégorie « ${c.nom} » ?`)) return;
+    if(used){ alert('Ce bloc contient des plats : déplace-les (✎ sur le plat → Catégorie) ou supprime-les d’abord.'); return; }
+    if(Store.data.mealCats.length<=1){ alert('Il faut au moins un bloc.'); return; }
+    if(!confirm(`Supprimer le bloc « ${c.nom} » ?`)) return;
     Store.data.mealCats = Store.data.mealCats.filter(x=>x.id!==c.id);
-    Store.data.mealCatsUpdatedAt = nowIso(); Store.save(); render();
+    catsChanged();
   }));
   el.querySelector('#rAddCat').addEventListener('click', ()=>{
-    const v = prompt('Nom de la nouvelle catégorie (ex : Petit-déj) :');
-    if(v && v.trim()){
-      Store.data.mealCats.push({id:uid(), nom:v.trim()});
-      Store.data.mealCatsUpdatedAt = nowIso(); Store.save(); render();
-    }
+    const v = prompt('Nom du nouveau bloc (ex : Goûter) :');
+    if(v && v.trim()){ Store.data.mealCats.push({id:uid(), nom:v.trim(), emo:'🍽️', part:null}); catsChanged(); }
   });
   el.querySelector('#rAddExtra').addEventListener('click', ()=>{
-    foodPicker('Extra — aliment ponctuel', item=>{
+    foodPicker('Aliment hors plan', item=>{
       const mlEau = Math.round(waterOfItem(item, window.Water.mode()));
       ensureDay(day).eaten.push({id:item.id, type:'food', nom:item.nom, qty:item.qty,
         units:item.units, unitLabel:item.unitLabel, unitOne:item.unitOne, unitMany:item.unitMany,
@@ -946,7 +1289,7 @@ function render(){
         kcal:item.kcal100*item.qty/100, prot:item.prot100*item.qty/100, count:1});
       if(mlEau > 0) window.Water.addFromMeal(day, item.id, mlEau, item.nom, '🥤');
       touchDay(); render(); window.Water.refresh();
-      if(mlEau > 0) toast('🍴 ' + esc(item.nom) + ' · 💧 +' + mlEau + ' ml');
+      toast('🍴 ' + esc(item.nom) + ' ajouté' + (mlEau > 0 ? ' · 💧 +' + mlEau + ' ml' : ''));
     });
   });
   cal.refresh();

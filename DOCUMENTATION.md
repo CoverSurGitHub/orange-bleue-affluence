@@ -91,6 +91,36 @@ grammes (pas une pomme), compotes/confitures/fruits secs/poudres → grammes.
 Chaque ingrédient affiche **kcal ET protéines**, et la puce de quantité est
 cliquable pour modifier (`⚖ 150 g ✎`).
 
+**Journée en blocs** (depuis le 20 décembre 2026) — l'écran Repas est rangé par
+moments de la journée. Les catégories sont devenues des **blocs** (`mealCats` :
+`emo`, `part`).
+
+- `part` = fraction de la cible du jour (Matin 11 % · Matinée 30 % · Midi 33 % ·
+  Soir 26 %). Le budget suit donc la cible quand elle change. Un bloc sans `part`
+  est un bloc « en plus » (Rattrapage) : ses plats s'affichent en petites cartes
+  avec un ＋ direct.
+- Chaque bloc montre **un** plat : le plat habituel (`settings.blockSel`, mis à
+  jour à chaque « Mangé »), son écart au budget (✅ à ±8 %, sinon +/− kcal), un
+  bouton **✓ Mangé** (1 tap, avec « Annuler » dans le toast) et **🔁 Changer**.
+- Le résumé en haut affiche le mangé, et « En suivant tes blocs, tu finis à… » :
+  pour chaque bloc à budget, ce qui est mangé, sinon le plat habituel, plus le
+  rattrapage et le hors plan.
+- **Fiche d'un plat** (`openMeal`) : les autres plats du bloc en puces, le total
+  (fixe en haut pendant le défilement) comparé au budget, chaque choix en tuiles
+  avec icône, grammes et kcal, un stepper −/+ pour la quantité, et « ✓ J'ai mangé
+  ça ».
+- **Calage sur le budget** (`rec.fit`) : le 1er choix « ≈ mêmes kcal » (le
+  féculent) prend la quantité qui amène le plat au budget du bloc, bornée par
+  `slot.min`/`slot.max` (kcal ; 150 à 200 g de pâtes crues). Toucher le stepper
+  du féculent coupe le calage ; le bouton 🎯 le remet.
+- Icônes déduites du nom (`EMO_RULES`), noms courts (`SHORT_RULES`) : rien à saisir.
+- « Organiser mes blocs et mes plats » (repliable, en bas) : icône, nom, budget en
+  kcal, ordre, plats de chaque bloc, + Plat / + Repas modulable, + Bloc.
+- « Range ta journée en blocs » : carte proposée une fois au profil principal.
+  Elle ajoute le pack si besoin, crée Matinée et Soir, renomme Repas → Midi et
+  Collations → Rattrapage, range les plats du pack et les smoothies, et active le
+  calage sur la gamelle et le dîner. Rien n'est supprimé.
+
 **Repas modulables** (depuis le 20 décembre 2026) — un plat = une partie fixe
 + des **choix** (Féculent, Protéine, Garniture…), chacun avec plusieurs options.
 
