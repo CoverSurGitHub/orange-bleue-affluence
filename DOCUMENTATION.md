@@ -159,8 +159,10 @@ moments de la journée. Les catégories sont devenues des **blocs** (`mealCats` 
   principal (`p1`), ajoutés seulement sur demande. Sources des valeurs en tête du
   fichier (CIQUAL 2020, étiquettes produits, Open Food Facts). Chaque aliment a
   un `label` (nom court affiché) ; le nom complet reste celui de la base.
-  `REPAS_PACK.version` = 2 (noms courts, smoothie 250 ml lait + 250 ml eau +
-  80 g d'avoine, tenders 150 g) ; `settings.packV` retient la version installée.
+  `REPAS_PACK.version` = 3 (v2 : noms courts, smoothie moitié lait / moitié eau
+  + 80 g d'avoine, tenders 150 g ; v3 : smoothie 200 ml de lait + 200 ml d'eau,
+  ≈ 610 ml pour tenir dans un shaker de 700 ml) ; `settings.packV` retient la
+  version installée.
 - **Repartir propre** (`cleanBase`) : carte affichée au profil qui a le pack
   (`settings.packRepas`) tant qu'il reste d'autres plats ou que le pack est
   périmé. Elle liste les anciens plats (tous cochés, décochables), puis :

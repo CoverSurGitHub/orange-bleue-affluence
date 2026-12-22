@@ -1325,7 +1325,7 @@ function render(){
   const cleanHtml = (st.packRepas && !cleanLater && (olds.length || packOutdated())) ? `
     <div class="card setup clean">
       <div class="setup-h"><span aria-hidden="true">🧹</span><h2>${olds.length ? 'Repartir sur une base propre' : 'Mettre tes repas à jour'}</h2></div>
-      <div class="small" style="line-height:1.5;margin-top:6px">On garde seulement tes 6 repas refaits, mis à jour : 🍞 pain de mie <b>complet</b>, 🥤 smoothie <b>moitié lait, moitié eau</b>, noms plus clairs.
+      <div class="small" style="line-height:1.5;margin-top:6px">On garde seulement tes 6 repas refaits, mis à jour : 🍞 pain de mie <b>complet</b>, 🥤 smoothie <b>200 ml de lait + 200 ml d’eau</b> (tient dans ton shaker de 700 ml), noms plus clairs.
         ${olds.length ? 'Les plats cochés seront supprimés. <b>Décoche</b> ceux que tu veux garder :' : ''}</div>
       ${olds.length ? `<div class="clean-list">${olds.map(r=>{ if(isFormule(r)) syncFormule(r); return `
         <label class="clean-it"><input type="checkbox" data-old="${r.id}" checked>

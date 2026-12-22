@@ -16,7 +16,9 @@
    (le nom complet reste celui de la base, pour l'export et l'eau).
    Protéines : « Poulet rôti » = émincés Le Gaulois (déjà cuits),
    « Steak végé » et « Tenders végé » = HappyVore.
-   version 2 : noms courts, smoothie moitié lait / moitié eau.               */
+   version 2 : noms courts, smoothie moitié lait / moitié eau.
+   version 3 : smoothie 200 ml de lait + 200 ml d'eau (≈ 610 ml : tient dans
+   un shaker de 700 ml).                                                     */
 'use strict';
 (function(){
 
@@ -75,7 +77,7 @@ const proteines = () => [
 ];
 
 window.REPAS_PACK = {
-  version: 2,
+  version: 3,
   recipes(){
     return [
       {nom:'🥡 Gamelle midi', cat:'repas',
@@ -87,8 +89,9 @@ window.REPAS_PACK = {
        slots:[ {nom:'Féculent', match:'kcal', options:feculents(150)},
                {nom:'Protéine', match:'prot', options:proteines()} ]},
       {nom:'🥤 Smoothie à emporter', cat:'matin',
-       // moitié lait, moitié eau ; 80 g d'avoine pour rester dans le budget de la matinée
-       base:[ ml(LAIT, 250, 1.03), ml(EAU, 250, 1), g(AVOINE, 80), banane1(), g(PB, 30), g(MIEL, 20) ],
+       // moitié lait, moitié eau, 200 ml chacun (≈ 610 ml en tout : shaker de 700 ml) ;
+       // 80 g d'avoine pour rester proche du budget de la matinée
+       base:[ ml(LAIT, 200, 1.03), ml(EAU, 200, 1), g(AVOINE, 80), banane1(), g(PB, 30), g(MIEL, 20) ],
        slots:[ {nom:'Boost', match:'none', options:[ rien('Sans whey'), g(WHEY, 30, {label:'+ Whey'}) ]} ]},
       {nom:'🍞 Tartines banane', cat:'matin',
        items:[ unit(PAIN, 2, 25, 'tranche', 'tranches', '🍞'), g(BEURRE, 10), banane1() ]},
