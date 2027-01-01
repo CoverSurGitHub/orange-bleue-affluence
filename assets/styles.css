@@ -684,3 +684,50 @@ body[data-theme="neon"] .gauge>i{box-shadow:0 0 10px color-mix(in srgb, var(--li
 /* quantités à peser, sur la carte d'un bloc */
 .meal-c .ps{display:inline-block;margin-right:10px;white-space:nowrap}
 .meal-c .ps b{color:var(--text);font-variant-numeric:tabular-nums}
+
+/* ---- scanner un produit ---- */
+.scanbtn{display:flex;align-items:center;gap:14px;width:100%;text-align:left;margin:0 0 12px;padding:13px 16px;font:inherit;color:var(--text);cursor:pointer;
+         background:color-mix(in srgb,var(--line) 16%,var(--card));border:1.5px solid var(--line);border-radius:var(--r-m)}
+.scanbtn .e{font-size:1.7rem;line-height:1}
+.scanbtn b{display:block;font-size:.98rem}
+.scanbtn small{color:var(--muted);font-size:.76rem}
+.otile.scan-t{border-style:dashed}
+.lien{background:none;border:0;padding:6px 4px;color:var(--line);font:inherit;text-decoration:underline;cursor:pointer}
+.scan{position:fixed;inset:0;z-index:120;background:#000;color:#fff;overflow:hidden}
+.scan video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.scan-top{position:absolute;top:0;left:0;right:0;z-index:2;display:flex;align-items:center;justify-content:space-between;
+          padding:calc(12px + env(safe-area-inset-top)) 16px 12px;background:linear-gradient(rgba(0,0,0,.65),transparent)}
+.scan-top button{width:44px;height:44px;border:0;border-radius:50%;background:rgba(0,0,0,.5);color:#fff;font-size:1.1rem;cursor:pointer}
+.scan-cadre{position:absolute;left:50%;top:42%;width:min(82vw,380px);height:min(46vw,210px);transform:translate(-50%,-50%);
+            border:3px solid #fff;border-radius:18px;box-shadow:0 0 0 200vmax rgba(0,0,0,.45)}
+.scan-cadre i{position:absolute;left:8%;right:8%;top:50%;height:2px;background:#ff4d4d;opacity:0}
+.scan.live .scan-cadre i{opacity:.9;animation:scanl 1.6s ease-in-out infinite alternate}
+.scan.ok .scan-cadre{border-color:#37d67a}
+.scan.sans .scan-cadre{opacity:.25}
+@keyframes scanl{from{transform:translateY(-34px)}to{transform:translateY(34px)}}
+.scan-bas{position:absolute;left:0;right:0;bottom:0;z-index:2;padding:16px 14px calc(16px + env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(0,0,0,.8) 30%);
+          display:flex;flex-direction:column;gap:12px;max-width:560px;margin:0 auto}
+.scan-msg{text-align:center;font-weight:600;font-size:.95rem;line-height:1.4;text-shadow:0 1px 3px #000}
+.scan-msg.ok{color:#5be594} .scan-msg.err{color:#ffc46b}
+.scan-rec small{display:block;opacity:.75;font-size:.72rem;margin-bottom:5px}
+.scan-rec div{display:flex;gap:7px;overflow-x:auto;scrollbar-width:none}
+.scan-rec button{flex:none;min-height:40px;padding:6px 13px;border-radius:999px;border:1px solid rgba(255,255,255,.35);background:rgba(0,0,0,.45);color:#fff;font:inherit;font-size:.82rem;cursor:pointer}
+.scan-act{display:flex;gap:8px;justify-content:center}
+.scan-act button,.scan-act label{flex:1;display:flex;align-items:center;justify-content:center;min-height:48px;padding:6px 10px;border-radius:14px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.14);color:#fff;font:inherit;font-size:.86rem;cursor:pointer}
+.scan-act [hidden]{display:none}
+.scan-act .on{background:#fff;color:#000}
+.scan-code{display:flex;gap:8px}
+.scan-code[hidden]{display:none}
+.scan-code input{flex:1;min-width:0;min-height:48px;border-radius:14px;border:0;padding:0 14px;font-size:1.05rem;background:#fff;color:#111}
+.pr-img{width:58px;height:58px;object-fit:contain;background:#fff;border-radius:12px;flex:none}
+.pr-val{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}
+.pr-val div{background:var(--card2);border:var(--card-brd);border-radius:var(--r-s);padding:9px 4px;text-align:center}
+.pr-val b{display:block;font-size:1.1rem;font-variant-numeric:tabular-nums}
+.pr-val span{font-size:.68rem;color:var(--muted)}
+.pr-src{display:flex;align-items:center;justify-content:space-between;font-size:.76rem;color:var(--muted);margin:4px 2px 8px}
+.pr-doute{margin:12px 0;padding:11px 13px;border:1px solid var(--warn);border-radius:var(--r-s);font-size:.86rem;line-height:1.45}
+.pr-t{font-weight:700;font-size:.9rem;margin:6px 2px 8px}
+.pr-ch{display:flex;gap:7px;overflow-x:auto;padding-bottom:2px}
+.pr-g{width:5.2ch;text-align:right;background:transparent;border:0;border-bottom:1.5px solid var(--line2);color:var(--text);font:inherit;font-weight:700;font-size:1.05rem;padding:4px 2px}
+.but-o .k b{white-space:nowrap}
+@media (prefers-reduced-motion:reduce){ .scan.live .scan-cadre i{animation:none} }

@@ -128,6 +128,26 @@ moments de la journée. Les catégories sont devenues des **blocs** (`mealCats` 
     l'ancien `settings.objectifPoids`.
   - Le compteur du jour ne s'affiche que si quelque chose est noté, et chaque
     bloc montre les quantités à peser.
+- **Scanner un produit** (`scan.js` + « Produits scannés » dans `repas.js`) :
+  caméra → code-barres → fiche → « où le mettre ».
+  - **Lecture** : `BarcodeDetector` du téléphone s'il existe (Android), sinon
+    zxing en WebAssembly (`assets/lib/`, ~1 Mo, chargé à l'ouverture du scanner ;
+    licences dans `assets/lib/LICENCES.txt`). Clé de contrôle vérifiée et même
+    code lu 2 fois. Secours : photo, ou saisie des chiffres.
+  - **Valeurs** : Open Food Facts (ODbL, à citer). Base participative, donc
+    `doutes()` recalcule les kcal depuis les macros (et les kJ) : une fiche
+    incohérente est bloquée tant qu'elle n'est pas corrigée ou confirmée.
+    Produit absent ou incomplet → saisie de 3 infos, mémorisée.
+  - **Placement** (`placesPour`) : `nature()` déduit le rôle des catégories.
+    Féculent / protéine → option du choix équivalent, quantité calculée par
+    `syncFormule` (plafond 450 g, steaks en pièces). Même sorte d'ingrédient
+    (avoine, skyr, huile…) → remplace les valeurs, garde la quantité. Sinon
+    « en plus aujourd'hui ».
+  - **Mémoire** : `foods` avec `id = 'ean' + code` (pas de doublon entre
+    appareils) ; les options portent `code`, `cuisson` (pâtes/riz secs).
+    `gardeProduit` répercute une correction partout où le produit sert.
+  - Une mise à jour du pack garde les options scannées, mais remet les
+    ingrédients fixes aux valeurs du pack.
 - **Calage sur le budget** (`rec.fit`) : le 1er choix « ≈ mêmes kcal » (le
   féculent) prend la quantité qui amène le plat au budget du bloc, bornée par
   `slot.min`/`slot.max` (kcal ; 100 à 200 g de pâtes crues, `setFitBounds`,

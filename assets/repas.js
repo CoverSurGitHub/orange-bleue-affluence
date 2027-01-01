@@ -69,8 +69,8 @@ function searchFoods(q){
   const match = name => { const n=norm(name); return terms.every(t=>n.includes(t)); };
   const out = [];
   for(const f of Store.data.foods){
-    if(f.deleted || !match(f.nom)) continue;
-    out.push({type:'perso', nom:f.nom, kcal100:f.kcal, prot100:f.prot, defQty:100});
+    if(f.deleted || !match(f.nom + ' ' + (f.marque || ''))) continue;
+    out.push({type:'perso', nom:f.nom + (f.marque ? ' · ' + f.marque : ''), kcal100:f.kcal, prot100:f.prot, defQty:100, scan:f.code ? f : null});
   }
   if(CIQUAL){
     for(const f of CIQUAL.foods){
@@ -392,6 +392,7 @@ function foodPicker(title, onPick, prevFor){
       </div>
       <div id="fpStatus" class="small muted" style="margin-top:8px">Base CIQUAL (ANSES) : chargement…</div>
       <div class="actions">
+        <button class="btn" id="fpScan">📷 Scanner</button>
         <button class="btn" id="fpNew">+ Aliment perso</button>
         <button class="btn" id="fpCancel">Annuler</button>
       </div>
@@ -410,12 +411,13 @@ function foodPicker(title, onPick, prevFor){
     if(!q.value.trim() || !list.length){ res.style.display='none'; return; }
     res.innerHTML = list.map((f,i)=>`
       <div class="fs-item" data-i="${i}">
-        <div>${f.type==='perso'?'⭐ ':''}${esc(f.nom)}</div>
+        <div>${f.scan ? '📷 ' : f.type==='perso' ? '⭐ ' : ''}${esc(f.nom)}</div>
         <div class="sub">${r0(f.kcal100)} kcal · ${r1(f.prot100)} g prot <span class="muted">/100 g</span></div>
       </div>`).join('');
     res.style.display='block';
     res.querySelectorAll('.fs-item').forEach(el=>el.addEventListener('click', ()=>{
       const f = list[+el.dataset.i];
+      if(f.scan){ choisitScan(f.scan); return; }
       const a = askQty(f.nom, prevFor ? prevFor(f) : null);
       if(!a) return;
       onPick({id:uid(), nom:f.nom, kcal100:f.kcal100, prot100:f.prot100,
@@ -425,6 +427,12 @@ function foodPicker(title, onPick, prevFor){
   }
   q.addEventListener('input', runSearch);
   q.focus();
+  // produit scanné : sa fiche remplace la question « combien de grammes ? »
+  const choisitScan = p=>{
+    const eq = prevFor ? prevFor({nom:p.nom, kcal100:p.kcal, prot100:p.prot}) : null;
+    close(); ficheProduit(p, {pick:onPick, g:eq && eq.qty});
+  };
+  bg.querySelector('#fpScan').addEventListener('click', ()=>ouvreScan(choisitScan));
 
   bg.querySelector('#fpNew').addEventListener('click', ()=>{
     const nom = prompt('Nom de l\'aliment :'); if(!nom) return;
@@ -730,7 +738,7 @@ function editFormule(id, presetCat){
 
 /* ===== Icônes : déduites du nom, jamais saisies ===== */
 const EMO_RULES = [
-  [/^rien$|nature|sans whey/, '⚪'], [/whey|proteine en poudre/, '💪'], [/cacahuete|be nuts/, '🥜'],
+  [/^rien$|^nature|sans whey/, '⚪'], [/whey|proteine en poudre/, '💪'], [/cacahuete|be nuts/, '🥜'],
   [/crepe/, '🥞'], [/gnocchi|pomme de terre|patate|wedges/, '🥔'],
   [/pates|linguin|tagliatel|penne|coquillet|spaghet|nouille/, '🍝'], [/\briz\b/, '🍚'],
   [/tenders|nugget/, '🍤'], [/happyvore|vegetal|soja|tofu/, '🌱'],
@@ -790,6 +798,7 @@ const COOK_RULES = [
 ];
 function cookFactor(it){
   if(!it || it.unitLabel || it.ml) return null;
+  if(it.cuisson > 1) return it.cuisson;                 // pâtes ou riz sec scanné (scan.js)
   const n = norm(it.nom || '');
   if(!/\bcrue?s?\b/.test(n)) return null;
   for(const [re, f] of COOK_RULES) if(re.test(n)) return f;
@@ -920,6 +929,7 @@ function openMeal(recId, catId){
                 <span class="q">${o.qty > 0 ? qtyTile(o) : '—'}</span>
                 <span class="k">${o.qty > 0 ? r0(kcalOf(o)) + ' kcal · ' + r0(protOf(o)) + ' g' : '0 kcal'}</span>
               </button>`; }).join('')}
+            <button class="otile scan-t" data-scan="${s.id}" aria-label="Scanner un autre produit"><span class="e" aria-hidden="true">📷</span><span class="n">Autre</span><span class="q">scanner</span></button>
           </div>
           ${so && so.qty > 0 ? `
           <div class="stepper">
@@ -927,6 +937,7 @@ function openMeal(recId, catId){
             <span>${optEmo(so)} ${esc(optLabel(so))} ${qtyView(so)}${(s === fit && rec.fit && B) || (fitCut.has(rec) && s === fitProtSlotOf(rec)) ? ' <small>🎯 auto</small>' : ''}</span>
             <button class="btn" data-step="${s.id}|1" aria-label="Plus de ${esc(optLabel(so))}">+</button>
           </div>` : ''}
+          ${so && so.code ? `<div class="sh-note">📷 ${esc(so.nom)} <button class="lien" data-rmscan="${s.id}|${so.id}">Retirer de ce plat</button></div>` : ''}
           ${fitCut.has(rec) && s === fitProtSlotOf(rec) ? `<div class="sh-note">🎯 Portion réduite pour tenir le budget (≥ ${FIT_PROT_MIN} g de protéines dans le plat). Touche − / + pour la régler toi-même.</div>` : ''}
         </div>`;
     };
@@ -994,6 +1005,14 @@ function openMeal(recId, catId){
       if(!s || s.sel === oid) return;
       s.sel = oid; syncFormule(rec); saveRec(rec);
     }));
+    bg.querySelectorAll('[data-scan]').forEach(b=>b.addEventListener('click', ()=>
+      ouvreScan(p=>ficheProduit(p, {recId:rec.id, slotId:b.dataset.scan}))));
+    bg.querySelectorAll('[data-rmscan]').forEach(b=>b.addEventListener('click', ()=>{
+      const [sid, oid] = b.dataset.rmscan.split('|'), s = rec.slots.find(x=>x.id===sid);
+      if(!s || s.options.length < 2) return;
+      s.options = s.options.filter(x=>x.id !== oid); s.sel = s.options[0].id;
+      syncFormule(rec); saveRec(rec);
+    }));
     bg.querySelectorAll('[data-step]').forEach(b=>b.addEventListener('click', ()=>{
       const [sid, dir] = b.dataset.step.split('|');
       const s = rec.slots.find(x=>x.id===sid);
@@ -1015,6 +1034,238 @@ function openMeal(recId, catId){
     });
     bg.querySelector('[data-eatnow]').addEventListener('click', ()=>{ close(); bumpRecipe(rec.id, +1); });
     bg.querySelector('[data-editrec]').addEventListener('click', ()=>{ close(); if(formule) editFormule(rec.id); else editRecipe(rec.id); });
+  }
+  draw();
+}
+
+/* ===== Produits scannés =====
+   Lecture et recherche : scan.js. Ici : la fiche du produit et l'endroit où le
+   mettre. Un produit utilisé est gardé dans foods (id « ean… », donc un seul
+   exemplaire même si deux appareils le scannent) : il se retrouve sans réseau. */
+const PORTION_MAX = 450;               // g : au-delà, la quantité équivalente n'a plus de sens dans une assiette
+function libelle(nom){
+  if(nom.length <= 22) return nom;
+  const c = nom.slice(0, 22), i = c.lastIndexOf(' ');
+  return (i > 8 ? c.slice(0, i) : c).replace(/[\s,\-–]+(de|du|des|d|à|a|au|aux|et|en|la|le)?$/i, '');
+}
+function scannes(){
+  return Store.data.foods.filter(f=>f.code && !f.deleted).sort((a,b)=>(b.updatedAt||'').localeCompare(a.updatedAt||''));
+}
+const ouvreScan = (onProduct, title)=>window.Scan.open({title, recents:scannes(), onProduct,
+  connu:code=>scannes().find(f=>f.code === code)});
+/* garde le produit (sans sauvegarder) et corrige ses valeurs partout où il sert déjà */
+function gardeProduit(p){
+  const f = {...p, id:'ean' + p.code, updatedAt:nowIso()};
+  delete f.inconnu; delete f.deleted;
+  const L = Store.data.foods, i = L.findIndex(x=>x.id === f.id);
+  if(i >= 0) L[i] = f; else L.push(f);
+  for(const r of Store.data.recipes){
+    if(r.deleted) continue;
+    let n = 0;
+    for(const it of [...(r.items || []), ...(r.base || []), ...(r.slots || []).flatMap(s=>s.options)])
+      if(it.code === p.code && (it.kcal100 !== p.kcal || it.prot100 !== p.prot)){ it.kcal100 = p.kcal; it.prot100 = p.prot; n++; }
+    if(n){ if(isFormule(r)) syncFormule(r); r.updatedAt = nowIso(); }
+  }
+}
+/* produit → ingrédient ; les valeurs d'un liquide sont pour 100 ml, d'où density 1 */
+function itemDe(p, q){
+  const it = {id:uid(), nom:p.nom + (p.marque && !norm(p.nom).includes(norm(p.marque)) ? ' (' + p.marque + ')' : ''),
+    label:libelle(p.nom), code:p.code, kcal100:p.kcal, prot100:p.prot, qty:q};
+  if(p.emo) it.emo = p.emo;
+  if(p.cuisson) it.cuisson = p.cuisson;
+  if(p.liquide){ it.ml = q; it.density = 1; }
+  return it;
+}
+/* même sorte d'ingrédient ? (scanner SON skyr, SON avoine… remplace la valeur moyenne) */
+const sorte = nom => { const n = norm(nom), r = SHORT_RULES.find(r=>r[0].test(n)); return r ? r[1] : null; };
+function memeSorte(p, it){
+  const a = sorte(p.nom), b = sorte(it.nom) || sorte(it.label || '');
+  if(a && b) return a === b;
+  const e = p.emo;
+  return !!e && !['🥣','🍽️','⚪','🍫','🍱','🥤'].includes(e) && optEmo(it) === e;
+}
+/* pose le produit dans un choix du plat (rec peut être une copie, pour l'aperçu) */
+function poseDansChoix(rec, slotId, p){
+  const s = rec.slots.find(x=>x.id === slotId), avant = selOpt(s);
+  let o = s.options.find(x=>x.code === p.code);
+  const neuf = itemDe(p, matches(s) ? 100 : p.portion || (avant && avant.qty > 0 ? r0(avant.qty) : 30));
+  // steak, burger, saucisse… : on compte en pièces, comme les options d'origine
+  if(p.role === 'proteine' && p.portion >= 40 && p.portion <= 250 && /steak|burger|galette|\bpaves?\b|saucisse|escalope/.test(norm(p.nom)))
+    Object.assign(neuf, {unitG:p.portion, units:1, qty:p.portion, unitOne:'pièce', unitMany:'pièces', unitLabel:'pièce', unitEmo:p.emo});
+  if(o){ const id = o.id; clearQty(o); delete o.fixe; Object.assign(o, neuf, {id}); } else { o = neuf; s.options.push(o); }
+  s.sel = o.id;
+  syncFormule(rec);
+  if(o.qty > PORTION_MAX){ o.fixe = true; setGrams(o, PORTION_MAX); syncFormule(rec); }
+  return o;
+}
+/* remplace un ingrédient en gardant sa quantité */
+function poseIngredient(rec, itId, p){
+  for(const L of [rec.base, rec.kind === 'formule' ? null : rec.items, ...(rec.slots || []).map(s=>s.options)]){
+    const i = L ? L.findIndex(x=>x.id === itId) : -1;
+    if(i < 0) continue;
+    const old = L[i], it = itemDe(p, r0(p.liquide && old.ml ? old.ml : old.qty));
+    it.id = old.id; it.label = shortNom(old);
+    if(old.fixe) it.fixe = true;
+    if(typeof old.eau100 === 'number') it.eau100 = old.eau100;
+    L[i] = it;
+    if(isFormule(rec)) syncFormule(rec);
+    return it;
+  }
+  return null;
+}
+/* où ce produit peut aller : choix du même rôle, puis ingrédients de la même sorte */
+function placesPour(p, ctx){
+  const essai = (rec, fn)=>{ const c = JSON.parse(JSON.stringify(rec)); const o = fn(c); return {o, kcal:recipeTotals(c).kcal}; };
+  const cat = r => Store.data.mealCats.find(c=>c.id === catIdOf(r));
+  const out = [], recs = Store.data.recipes.filter(r=>!r.deleted);
+  const choix = (rec, s)=>{
+    const a = selOpt(s), e = essai(rec, c=>poseDansChoix(c, s.id, p));
+    const ref = a && a.code === p.code ? null : a;
+    out.push({rec, cat:cat(rec), ref:ref && ref.qty > 0 ? optLabel(ref) : null, o:e.o, kcal:e.kcal, fn:r=>poseDansChoix(r, s.id, p)});
+  };
+  if(ctx && ctx.slotId){
+    const rec = recs.find(r=>r.id === ctx.recId), s = rec && rec.slots.find(x=>x.id === ctx.slotId);
+    if(s) choix(rec, s);
+    return out;
+  }
+  const role = {feculent:'kcal', proteine:'prot'}[p.role];
+  const habituels = new Set(platsDuJour().map(b=>b.sel && b.sel.id));
+  const L = [...recs].sort((a,b)=>habituels.has(b.id) - habituels.has(a.id));
+  if(role) for(const r of L.filter(isFormule)){ const s = r.slots.find(x=>x.match === role); if(s) choix(r, s); }
+  for(const r of L){
+    const its = isFormule(r) ? [...(r.base || []), ...r.slots.filter(s=>!matches(s)).flatMap(s=>s.options)] : r.items;
+    const it = its.find(x=>x.qty > 0 && x.code !== p.code && memeSorte(p, x));
+    if(!it) continue;
+    const e = essai(r, c=>poseIngredient(c, it.id, p));
+    if(e.o) out.push({rec:r, cat:cat(r), ref:shortNom(it), o:e.o, kcal:e.kcal, ing:true, fn:x=>poseIngredient(x, it.id, p)});
+  }
+  return out.slice(0, 5);
+}
+function ajouteExtra(item){
+  const mlEau = Math.round(waterOfItem(item, window.Water.mode()));
+  ensureDay(day).eaten.push({id:item.id, type:'food', nom:item.nom, qty:item.qty,
+    units:item.units, unitLabel:item.unitLabel, unitOne:item.unitOne, unitMany:item.unitMany,
+    unitEmo:item.unitEmo, ml:item.ml, eau100:item.eau100, eauMl:mlEau,
+    kcal:item.kcal100*item.qty/100, prot:item.prot100*item.qty/100, count:1});
+  if(mlEau > 0) window.Water.addFromMeal(day, item.id, mlEau, item.nom, '🥤');
+  touchDay(); render(); window.Water.refresh();
+  toast('🍴 ' + esc(item.nom) + ' ajouté' + (mlEau > 0 ? ' · 💧 +' + mlEau + ' ml' : ''));
+}
+
+/* ---- fiche d'un produit scanné ----
+   ctx : {recId, slotId} depuis un plat · {pick, g} depuis la recherche · rien depuis l'écran Repas */
+let finToast = null;
+function ficheProduit(p0, ctx){
+  ctx = ctx || {};
+  const p = JSON.parse(JSON.stringify(p0));
+  if(!p.emo && p.nom) p.emo = emoFor(p.nom);
+  const complet = ()=>p.nom && Number.isFinite(p.kcal) && Number.isFinite(p.prot);
+  const douteux = ()=>!p.verif && (p.doutes || []).length > 0;
+  let corrige = !complet();
+  const petit = p.paquet > 0 && p.paquet <= 250 ? p.paquet : null;
+  let g = r0(ctx.g || p.portion || petit || 100);
+  const u = ()=>p.liquide ? 'ml' : 'g';
+  const bg = document.createElement('div');
+  bg.className = 'modal-bg';
+  document.body.appendChild(bg);
+  const close = ()=>bg.remove();
+  bg.addEventListener('click', e=>{ if(e.target === bg) close(); });
+  const nb = v => Number.isFinite(v) ? String(r1(v)).replace('.', ',') : '–';
+
+  function applique(pl){
+    const rec = Store.data.recipes.find(r=>r.id === pl.rec.id && !r.deleted);
+    if(!rec){ close(); return; }
+    const snap = JSON.stringify(rec);
+    gardeProduit(p);
+    const o = pl.fn(rec);
+    rec.updatedAt = nowIso();
+    if(pl.cat && !pl.ing) setBlockSel(pl.cat.id, rec.id);
+    Store.save(); close(); render();
+    if(finToast) finToast();             // un seul « Annuler » à la fois : un plus ancien effacerait ce changement
+    finToast = toast(`${optEmo(o)} ${esc(optLabel(o))} : <b>${qtyLong(o)}</b>${pl.ing ? ', valeurs du paquet ' + esc(p.marque) : pl.ref ? ' au lieu de ' + esc(pl.ref) : ''}`, {ms:8000, action:{label:'Annuler', fn:()=>{
+      const i = Store.data.recipes.findIndex(r=>r.id === rec.id);
+      if(i >= 0) Store.data.recipes[i] = {...JSON.parse(snap), updatedAt:nowIso()};
+      Store.save(); render();
+    }}});
+    const b = !ctx.slotId && document.querySelector(`#rLib [data-open^="${rec.id}|"]`);
+    if(b) b.scrollIntoView({block:'center', behavior:'smooth'});
+  }
+
+  function draw(){
+    const top = bg.firstElementChild ? bg.firstElementChild.scrollTop : 0;
+    const pret = complet() && !corrige && !douteux();
+    const places = pret && !ctx.pick ? placesPour(p, ctx) : [];
+    const portions = [...new Map([[p.portion, 'portion'], [petit, 'le paquet'], [100, '']].filter(x=>x[0] > 0)).entries()];
+    bg.innerHTML = `
+      <div class="modal sheet" role="dialog" aria-label="Produit scanné">
+        <div class="sh-head">
+          ${p.img ? `<img class="pr-img" src="${esc(p.img)}" alt="" referrerpolicy="no-referrer">` : `<span class="sh-emo" aria-hidden="true">${p.emo || '📦'}</span>`}
+          <div class="sh-ttl"><small>${esc(p.marque || (p.inconnu ? 'Code ' + p.code : 'Produit scanné'))}</small><h3>${esc(p.nom || 'Pas encore dans la base')}</h3></div>
+          <button class="li-x" data-close aria-label="Fermer">✕</button>
+        </div>
+        ${corrige ? `
+          <div class="sh-note" style="margin:0 0 10px">${p.inconnu ? 'Recopie ces 3 infos du paquet. Au prochain scan, l’app s’en souviendra.' : 'Recopie les valeurs du paquet, colonne « pour 100 ' + u() + ' ».'}</div>
+          <div class="field"><label>Nom</label><input type="text" id="prNom" value="${esc(p.nom)}" placeholder="Linguine complètes"></div>
+          <div class="fieldrow">
+            <div class="field"><label>kcal pour 100 ${u()}</label><input type="text" inputmode="decimal" id="prK" value="${Number.isFinite(p.kcal) ? r1(p.kcal) : ''}"></div>
+            <div class="field"><label>Protéines (g)</label><input type="text" inputmode="decimal" id="prP" value="${Number.isFinite(p.prot) ? r1(p.prot) : ''}"></div>
+          </div>
+          <div class="sh-foot"><button class="btn primary big" data-okval>Enregistrer les valeurs</button></div>` : `
+          <div class="pr-val">
+            <div><b>${r0(p.kcal)}</b><span>kcal</span></div><div><b>${nb(p.prot)}</b><span>protéines</span></div>
+            <div><b>${nb(p.gluc)}</b><span>glucides</span></div><div><b>${nb(p.lip)}</b><span>lipides</span></div>
+          </div>
+          ${douteux() ? `
+            <div class="pr-doute">⚠️ Fiche douteuse : ${esc(p.doutes.join(' ; '))}. Regarde le paquet avant de l’utiliser.</div>
+            <div class="actions"><button class="btn primary" data-corr>✏️ Corriger</button><button class="btn" data-bon>C’est bien ça</button></div><div style="height:16px"></div>` : `
+            <div class="pr-src"><span>Pour 100 ${u()}${p.verif ? ' · vérifié par toi' : ' · Open Food Facts'}</span><button class="lien" data-corr>✏️ Corriger</button></div>
+            ${places.length ? `<div class="pr-t">${ctx.slotId ? 'Dans ce plat' : 'Le mettre dans un plat'}</div>
+              <div class="but-opts">${places.map((x, i)=>`
+                <button class="but-o" data-pl="${i}">
+                  <span class="e" aria-hidden="true">${esc((x.cat && x.cat.emo) || '🍽️')}</span>
+                  <span class="t"><b>${esc(recName(x.rec))}</b><small>${x.ing ? esc(x.ref) + ' : prend les valeurs de ce paquet' : x.ref ? 'à la place de ' + esc(x.ref) : 'met à jour ce plat'} · plat à ${r0(x.kcal)} kcal${x.o.qty >= PORTION_MAX && x.o.fixe && !x.ing ? ' · quantité plafonnée' : ''}</small></span>
+                  <span class="k"><b>${qtyLong(x.o)}</b><small>${x.o.unitLabel ? r0(x.o.qty) + ' g' : cuitG(x.o) ? '≈ ' + cuitG(x.o) + ' g cuit' : 'à peser'}</small></span>
+                </button>`).join('')}</div>` : ''}
+            ${ctx.slotId ? '<div style="height:6px"></div>' : `
+              <div class="pr-t">${ctx.pick ? 'Quantité' : (places.length ? 'Ou le' : 'Le') + (day === todayKey() ? ' manger en plus aujourd’hui' : ' noter ce jour-là')}</div>
+              ${portions.length > 1 ? `<div class="pr-ch">${portions.map(([v, l])=>`<button class="mchip ${v === g ? 'on' : ''}" data-g="${v}">${l ? l + ' · ' : ''}${nb(v)} ${u()}</button>`).join('')}</div>` : ''}
+              <div class="stepper"><button class="btn" data-pas="-10" aria-label="Moins">−</button>
+                <span><input class="pr-g" id="prG" inputmode="decimal" value="${nb(g)}" aria-label="Quantité en ${u()}"> ${u()}</span>
+                <button class="btn" data-pas="10" aria-label="Plus">+</button></div>
+              <div class="sh-foot"><button class="btn ${places.length ? '' : 'primary'} big" data-plus></button></div>`}`}`}
+      </div>`;
+    bg.firstElementChild.scrollTop = top;
+    const on = (sel, fn)=>bg.querySelectorAll(sel).forEach(b=>b.addEventListener('click', ()=>fn(b)));
+    on('[data-close]', close);
+    on('[data-corr]', ()=>{ corrige = true; draw(); });
+    on('[data-bon]', ()=>{ p.verif = true; draw(); });
+    on('[data-pl]', b=>applique(places[+b.dataset.pl]));
+    on('[data-okval]', ()=>{
+      const v = s => parseFloat(String(bg.querySelector(s).value).replace(',', '.'));
+      const nom = bg.querySelector('#prNom').value.trim(), k = v('#prK'), pr = v('#prP');
+      if(!nom){ toast('Donne un nom au produit'); return; }
+      if(!(k >= 0 && k <= 905) || !(pr >= 0 && pr <= 100) || pr * 4 > k * 1.15 + 5){ toast('Vérifie les valeurs : elles ne collent pas pour 100 ' + u()); return; }
+      if(p.src === 'main' || !p.emo){ Object.assign(p, window.Scan.nature({nom})); p.emo = p.emo || emoFor(nom); }
+      if(k !== p.kcal || pr !== p.prot){ p.gluc = null; p.lip = null; p.fib = null; }      // plus sûrs après correction
+      Object.assign(p, {nom, kcal:k, prot:pr, verif:true, doutes:[], inconnu:false});
+      p.cuisson = window.Scan.cuisson(p);
+      gardeProduit(p); Store.save();
+      corrige = false; draw();
+    });
+    const plus = bg.querySelector('[data-plus]'), champ = bg.querySelector('#prG');
+    if(plus){
+      const maj = ()=>{ plus.textContent = `${ctx.pick ? '✓ Choisir' : '➕ Ajouter'} · ${r0(p.kcal * g / 100)} kcal · ${r0(p.prot * g / 100)} g prot`; plus.disabled = !(g > 0); };
+      maj();
+      champ.addEventListener('input', ()=>{ const v = parseFloat(champ.value.replace(',', '.')); g = v > 0 && v <= 3000 ? v : 0; maj(); });
+      on('[data-pas]', b=>{ g = Math.max(5, Math.round(g / 5) * 5 + (+b.dataset.pas)); champ.value = nb(g); maj(); });
+      on('[data-g]', b=>{ g = +b.dataset.g; draw(); });
+      plus.addEventListener('click', ()=>{
+        if(!(g > 0)) return;
+        gardeProduit(p); Store.save(); close();
+        const it = itemDe(p, g);
+        if(ctx.pick) ctx.pick(it); else ajouteExtra(it);
+      });
+    }
   }
   draw();
 }
@@ -1553,7 +1804,10 @@ function render(){
   const avecBut = !!(targets && anyBudget);
   if(avecBut && !j.eaten.length) summary = `<div class="small muted but-rien">${isToday ? 'Rien de noté aujourd’hui' : 'Rien de noté ce jour-là'}. Noter tes repas est facultatif.</div>`;
   side.innerHTML = (avecBut ? butCard(T) : '') + summary + extrasHtml;
-  lib.innerHTML = cleanHtml + setupHtml + `<div class="blocks">${blocks.map(blockHtml).join('')}</div>
+  lib.innerHTML = cleanHtml + setupHtml + `
+    <button class="scanbtn" id="rScan"><span class="e" aria-hidden="true">📷</span>
+      <span><b>Scanner un produit</b><small>Les valeurs du paquet, et combien en peser</small></span></button>
+    <div class="blocks">${blocks.map(blockHtml).join('')}</div>
     <button class="btn ghost" id="rAddExtra" style="width:100%;margin:2px 0 12px">🍴 Ajouter un aliment hors plan</button>` + orgHtml;
 
   /* --- listeners --- */
@@ -1643,17 +1897,9 @@ function render(){
     if(v && v.trim()){ Store.data.mealCats.push({id:uid(), nom:v.trim(), emo:'🍽️', part:null}); catsChanged(); }
   });
   el.querySelector('#rAddExtra').addEventListener('click', ()=>{
-    foodPicker('Aliment hors plan', item=>{
-      const mlEau = Math.round(waterOfItem(item, window.Water.mode()));
-      ensureDay(day).eaten.push({id:item.id, type:'food', nom:item.nom, qty:item.qty,
-        units:item.units, unitLabel:item.unitLabel, unitOne:item.unitOne, unitMany:item.unitMany,
-        unitEmo:item.unitEmo, ml:item.ml, eau100:item.eau100, eauMl:mlEau,
-        kcal:item.kcal100*item.qty/100, prot:item.prot100*item.qty/100, count:1});
-      if(mlEau > 0) window.Water.addFromMeal(day, item.id, mlEau, item.nom, '🥤');
-      touchDay(); render(); window.Water.refresh();
-      toast('🍴 ' + esc(item.nom) + ' ajouté' + (mlEau > 0 ? ' · 💧 +' + mlEau + ' ml' : ''));
-    });
+    foodPicker('Aliment hors plan', ajouteExtra);
   });
+  el.querySelector('#rScan').addEventListener('click', ()=>ouvreScan(p=>ficheProduit(p)));
   cal.refresh();
 }
 
