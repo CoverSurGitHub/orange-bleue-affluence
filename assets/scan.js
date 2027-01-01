@@ -10,7 +10,7 @@
      et cohérence des valeurs testée (doutes[]) avant de les proposer.        */
 (function(){
 const API = 'https://world.openfoodfacts.org/api/v2/product/';
-const FIELDS = 'code,product_name,product_name_fr,generic_name_fr,brands,quantity,product_quantity,product_quantity_unit,serving_quantity,nutriments,categories_tags,nutrition_data_per,image_front_small_url';
+const FIELDS = 'code,product_name,product_name_fr,generic_name_fr,brands,quantity,product_quantity,product_quantity_unit,serving_quantity,nutriments,categories_tags,nutrition_data_per,data_quality_warnings_tags,image_front_small_url';
 const nrm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const num = x => { const n = typeof x === 'string' ? parseFloat(x.replace(',', '.')) : x; return Number.isFinite(n) ? n : null; };
 
@@ -43,7 +43,7 @@ const NATURES = [
   [/en:beverages\b/, /boisson|\bjus\b|soda/, '🥤', 'autre'],
   [/en:(tofu|meat-alternatives|meat-analogues|tempeh|seitan)/, /tofu|vegetal|happyvore/, '🌱', 'proteine'],
   [/en:(chicken|poultr|turkey)/, /poulet|dinde/, '🍗', 'proteine'],
-  [/en:(fishes|seafood|salmons|tunas|canned-fishes)/, /saumon|thon|sardine|cabillaud|poisson/, '🐟', 'proteine'],
+  [/en:(fishes|seafood|salmons|tunas|canned-fishes)/, /saumon|salmon|\bthon\b|sardine|cabillaud|poisson/, '🐟', 'proteine'],
   [/en:(hams|pork|sausages)/, /jambon|porc|lardon/, '🥓', 'proteine'],
   [/en:(beef|ground-meats|ground-beef|meats)/, /steak|boeuf|viande/, '🥩', 'proteine'],
   [/en:eggs/, /oeuf/, '🥚', 'proteine'],
@@ -57,8 +57,10 @@ const NATURES = [
 ];
 function nature(p){
   const tags = (p.tags || []).join(' '), n = nrm(p.nom);
-  const r = NATURES.find(r=>r[0].test(tags)) || NATURES.find(r=>r[1].test(n));
-  if(r) return {emo:r[2], role:r[3]};
+  const a = NATURES.find(r=>r[0].test(tags)), b = NATURES.find(r=>r[1].test(n)), r = a || b;
+  // « filet de saumon » rangé dans les pains : fiche mélangée (codes réutilisés par un magasin)
+  const melange = !!(a && b && a[3] !== b[3] && a[3] !== 'autre' && b[3] !== 'autre' && b[2] !== '🫘');
+  if(r) return {emo:r[2], role:r[3], ...(melange ? {melange} : {})};
   return {emo:null, role:'autre'};
 }
 /* cru → cuit, pour les pâtes et le riz SECS seulement (mêmes rapports CIQUAL que repas.js) */
@@ -71,16 +73,40 @@ function cuisson(p){
 }
 
 /* ---- valeurs douteuses : le calcul des kcal doit retomber sur l'étiquette ---- */
+const kcalDe = p => 4*p.prot + 4*p.gluc + 9*p.lip + 2*(p.fib || 0);
+const proche = (a, b, tol, pct) => Math.abs(a - b) <= Math.max(tol, b * pct);
+/* kcal habituelles pour 100 g, pour les familles où l'écart ne laisse pas de doute
+   (repère les valeurs « par portion » saisies dans la colonne « pour 100 g ») */
+const PLAGES = {'🥜':[450,720], '🌾':[300,420], '🫒':[780,905], '🍞':[190,480], '🍯':[270,350], '🥛':[10,250],
+  '🍝':[90,400], '🍚':[90,420], '🥩':[60,420], '🍗':[60,350], '🐟':[50,350], '🥓':[70,500]};
+/* deux mesures indépendantes sur trois (kJ et nutriments) donnent la même valeur
+   et pas les kcal : ce sont les kcal qui sont mal saisies, on les recalcule */
+function repare(p){
+  if([p.kcal, p.prot, p.gluc, p.lip].some(x=>x === null) || !(p.kj > 0)) return;
+  const k = p.kj / 4.184;
+  if(!proche(p.kcal, k, 12, 0.08) && proche(kcalDe(p), k, 10, 0.05)){ p.avant = Math.round(p.kcal); p.kcal = Math.round(k); }
+}
+/* 'sur' : kcal et nutriments se recoupent de près · 'moyen' : rien d'anormal, mais pas tout vérifiable */
+function fiabilite(p){
+  if(p.kcal === null || p.prot === null || p.doutes.length) return null;
+  return p.gluc !== null && p.lip !== null && proche(kcalDe(p), p.kcal, 12, 0.08) ? 'sur' : 'moyen';
+}
 function doutes(p){
   const D = [];
   if(p.kcal === null || p.prot === null) return D;
   if(p.kcal > 905 || p.prot > 100 || (p.prot + (p.gluc || 0) + (p.lip || 0)) > 106) D.push('des valeurs sont impossibles pour 100 g');
   else if(p.gluc !== null && p.lip !== null){
-    const calc = 4*p.prot + 4*p.gluc + 9*p.lip + 2*(p.fib || 0);
+    const calc = kcalDe(p);
     // polyols et alcool font baisser ou monter le total : tolérance large
     if(Math.abs(calc - p.kcal) > Math.max(25, p.kcal * 0.18)) D.push('les kcal ne collent pas avec les protéines, glucides et lipides');
   }
-  if(p.kj > 0 && p.kcal > 0 && Math.abs(p.kj / 4.184 - p.kcal) > Math.max(12, p.kcal * 0.1)) D.push('les kJ et les kcal ne correspondent pas');
+  // kJ à part : sans importance si les kcal et les nutriments se recoupent déjà
+  const recoupe = p.gluc !== null && p.lip !== null && proche(kcalDe(p), p.kcal, 12, 0.08);
+  if(!recoupe && p.kj > 0 && p.kcal > 0 && Math.abs(p.kj / 4.184 - p.kcal) > Math.max(12, p.kcal * 0.1)) D.push('les kJ et les kcal ne correspondent pas');
+  const sec = /en:(biscuits|crackers|rusks|crispbreads|puffed-cereal-cakes|breakfast-cereals|chocolates|crisps|nuts)\b/.test((p.tags || []).join(' ')) && !/en:(beverages|desserts|spreads)\b/.test((p.tags || []).join(' '));
+  const pl = sec ? [250, 720] : PLAGES[p.emo], alerte = (p.alertes || []).some(t=>/very-(low|high)-for-category-energy$/.test(t));
+  if(!D.length && p.kcal > 0 && ((pl && (p.kcal < pl[0] || p.kcal > pl[1])) || alerte)) D.push(Math.round(p.kcal) + ' kcal, c’est inhabituel pour ce type de produit (souvent une valeur par portion)');
+  if(!D.length && ((p.role === 'proteine' && p.gluc > 30) || p.melange)) D.push('le nom et les valeurs n’ont pas l’air de parler du même produit');
   return D;
 }
 
@@ -102,12 +128,14 @@ function normalise(code, o){
     kcal, kj, prot:num(n.proteins_100g), gluc:num(n.carbohydrates_100g), lip:num(n.fat_100g), fib:num(n.fiber_100g),
     liquide: unite ? /^(ml|cl|l)$/.test(unite) : /\d\s?(ml|cl|l|litres?)\b/.test(qte),
     portion: num(o.serving_quantity), paquet: num(o.product_quantity), img: /^https:\/\/images\.openfoodfacts\.org\//.test(o.image_front_small_url || '') ? o.image_front_small_url : null,
-    src:'off'
+    src:'off', alertes:o.data_quality_warnings_tags || []
   };
   Object.assign(p, nature(p));
+  repare(p);
   p.cuisson = cuisson(p);
   p.doutes = doutes(p);
-  delete p.tags; delete p.kj;
+  p.fiab = fiabilite(p);
+  delete p.tags; delete p.kj; delete p.alertes; delete p.melange;
   return p;
 }
 
@@ -206,7 +234,7 @@ function open(opts){
   const recents = (opts.recents || []).slice(0, 8);
   if(recents.length){
     $('.scan-rec').innerHTML = '<small>Déjà scannés</small><div>' + recents.map((p, i)=>`<button data-r="${i}">${p.emo || '🍽️'} ${esc(p.nom)}</button>`).join('') + '</div>';
-    bg.querySelectorAll('[data-r]').forEach(b=>b.addEventListener('click', ()=>rend(recents[+b.dataset.r])));
+    bg.querySelectorAll('[data-r]').forEach(b=>b.addEventListener('click', ()=>trouve(recents[+b.dataset.r].code)));
   }
   function rend(p){ ferme(); opts.onProduct(p); }
 
@@ -216,11 +244,12 @@ function open(opts){
     if(navigator.vibrate) try{ navigator.vibrate(60); }catch(e){}
     bg.classList.add('ok');
     const connu = opts.connu && opts.connu(code);
-    if(connu){ rend(connu); return; }
+    if(connu && (connu.fiab || connu.verif || connu.src === 'main')){ rend(connu); return; }
     dit('Code lu ✓ Je cherche le produit…', 'ok');
     const r = await cherche(code);
     if(fini) return;
     if(r.etat === 'ok'){ rend(r.produit); return; }
+    if(connu){ rend(connu); return; }             // pas de réseau : la fiche gardée suffit
     if(r.etat === 'inconnu'){ rend({code, nom:'', marque:'', kcal:null, prot:null, gluc:null, lip:null, fib:null, liquide:false, emo:null, role:'autre', doutes:[], src:'main', inconnu:true}); return; }
     bg.classList.remove('ok'); occupe = false; dernier = null;
     dit('Pas de réseau : je n’arrive pas à chercher le produit. Rescanne dans un instant.', 'err');

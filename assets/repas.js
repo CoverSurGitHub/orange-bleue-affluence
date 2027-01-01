@@ -184,7 +184,8 @@ function syncFormule(rec){
   rec.items = [...(rec.base||[]), ...rec.slots.map(selOpt).filter(o=>o && o.qty > 0)]
     .map(it=>JSON.parse(JSON.stringify(it)));
 }
-function optLabel(o){ return o ? (o.label || o.nom.split(',')[0].slice(0, 22)) : ''; }
+/* produit scanné : « Linguine- Pâtes alimentaires… » → « Linguine » */
+function optLabel(o){ return o ? (o.code && o.label ? o.label.replace(/(\S{4,})\s*[-–:]\s.*$/, '$1') : o.label || o.nom.split(',')[0].slice(0, 22)) : ''; }
 function qtyShort(o){
   if(!o || !(o.qty > 0)) return '';
   if(o.unitLabel) return '×' + o.units;
@@ -1218,6 +1219,9 @@ function ficheProduit(p0, ctx){
           ${douteux() ? `
             <div class="pr-doute">⚠️ Fiche douteuse : ${esc(p.doutes.join(' ; '))}. Regarde le paquet avant de l’utiliser.</div>
             <div class="actions"><button class="btn primary" data-corr>✏️ Corriger</button><button class="btn" data-bon>C’est bien ça</button></div><div style="height:16px"></div>` : `
+            ${p.verif ? '' : p.avant ? `<div class="pr-fiab ok">✅ Kcal corrigées toutes seules : la base disait ${p.avant}, les autres chiffres donnent ${r0(p.kcal)}.</div>`
+              : p.fiab === 'sur' ? '<div class="pr-fiab ok">✅ Fiable : pas besoin de regarder le paquet</div>'
+              : '<div class="pr-fiab">🟡 Valeurs plausibles, mais je n’ai pas pu tout recouper</div>'}
             <div class="pr-src"><span>Pour 100 ${u()}${p.verif ? ' · vérifié par toi' : ' · Open Food Facts'}</span><button class="lien" data-corr>✏️ Corriger</button></div>
             ${places.length ? `<div class="pr-t">${ctx.slotId ? 'Dans ce plat' : 'Le mettre dans un plat'}</div>
               <div class="but-opts">${places.map((x, i)=>`
@@ -1247,7 +1251,7 @@ function ficheProduit(p0, ctx){
       if(!(k >= 0 && k <= 905) || !(pr >= 0 && pr <= 100) || pr * 4 > k * 1.15 + 5){ toast('Vérifie les valeurs : elles ne collent pas pour 100 ' + u()); return; }
       if(p.src === 'main' || !p.emo){ Object.assign(p, window.Scan.nature({nom})); p.emo = p.emo || emoFor(nom); }
       if(k !== p.kcal || pr !== p.prot){ p.gluc = null; p.lip = null; p.fib = null; }      // plus sûrs après correction
-      Object.assign(p, {nom, kcal:k, prot:pr, verif:true, doutes:[], inconnu:false});
+      Object.assign(p, {nom, kcal:k, prot:pr, verif:true, avant:null, doutes:[], inconnu:false});
       p.cuisson = window.Scan.cuisson(p);
       gardeProduit(p); Store.save();
       corrige = false; draw();

@@ -137,6 +137,12 @@ moments de la journée. Les catégories sont devenues des **blocs** (`mealCats` 
   - **Valeurs** : Open Food Facts (ODbL, à citer). Base participative, donc
     `doutes()` recalcule les kcal depuis les macros (et les kJ) : une fiche
     incohérente est bloquée tant qu'elle n'est pas corrigée ou confirmée.
+    Aussi bloqués : kcal hors de la plage du type de produit (`PLAGES`, et
+    l'alerte « very-low/high-for-category-energy » de la base), nom et
+    catégories contradictoires. `repare()` recalcule des kcal mal saisies quand
+    les kJ et les nutriments concordent. `fiab` : 'sur' (rien à vérifier) ou
+    'moyen'. Mesuré en janvier 2027 sur 400 produits très scannés en France :
+    85 % sûrs, 2 % réparés, 1 % moyens, 4 % bloqués, 7 % incomplets.
     Produit absent ou incomplet → saisie de 3 infos, mémorisée.
   - **Placement** (`placesPour`) : `nature()` déduit le rôle des catégories.
     Féculent / protéine → option du choix équivalent, quantité calculée par

@@ -731,3 +731,5 @@ body[data-theme="neon"] .gauge>i{box-shadow:0 0 10px color-mix(in srgb, var(--li
 .pr-g{width:5.2ch;text-align:right;background:transparent;border:0;border-bottom:1.5px solid var(--line2);color:var(--text);font:inherit;font-weight:700;font-size:1.05rem;padding:4px 2px}
 .but-o .k b{white-space:nowrap}
 @media (prefers-reduced-motion:reduce){ .scan.live .scan-cadre i{animation:none} }
+.pr-fiab{margin:10px 2px 0;font-size:.84rem;font-weight:600;line-height:1.4}
+.pr-fiab.ok{color:var(--good)}
