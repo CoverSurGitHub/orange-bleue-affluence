@@ -843,14 +843,16 @@ function budgetBadge(k, B){
   return d > 0 ? {cls:'over', txt:'+' + r0(d), long:'⬆️ ' + r0(d) + ' kcal au-dessus du budget'}
                : {cls:'under', txt:'−' + r0(-d), long:'⬇️ ' + r0(-d) + ' kcal sous le budget'};
 }
+/* un ingrédient et la quantité à peser (crue ou cuite, selon la vue choisie) */
+function pese(it, nom){ return `<span class="ps">${optEmo(it)} ${esc(nom)} <b>${qtyTile(it)}</b></span>`; }
 function comboHtml(rec){
   if(isFormule(rec)){
     // options choisies d'abord, puis les ingrédients fixes les plus caloriques (smoothie : lait, avoine…)
-    const parts = rec.slots.map(s=>{ const o = selOpt(s); return o && o.qty > 0 ? optEmo(o) + ' ' + esc(optLabel(o)) : ''; }).filter(Boolean);
-    const base = [...(rec.base || [])].sort((a,b)=>kcalOf(b)-kcalOf(a)).map(it=>optEmo(it) + ' ' + esc(shortNom(it)));
-    return [...parts, ...base].slice(0, Math.max(3, parts.length)).join(' · ') || '—';
+    const parts = rec.slots.map(selOpt).filter(o=>o && o.qty > 0).map(o=>pese(o, optLabel(o)));
+    const base = [...(rec.base || [])].sort((a,b)=>kcalOf(b)-kcalOf(a)).map(it=>pese(it, shortNom(it)));
+    return [...parts, ...base].join('') || '—';
   }
-  return [...rec.items].sort((a,b)=>kcalOf(b)-kcalOf(a)).slice(0, 3).map(it=>optEmo(it) + ' ' + esc(shortNom(it))).join(' · ');
+  return [...rec.items].sort((a,b)=>kcalOf(b)-kcalOf(a)).map(it=>pese(it, shortNom(it))).join('');
 }
 
 /* ---- fiche d'un plat : on compose, on voit le budget, on valide ---- */
@@ -1210,6 +1212,143 @@ function organizeDay(){
   toast('🗓️ Journée rangée : un plat par bloc ≈ ' + (T ? r0(T) : '') + ' kcal');
 }
 
+/* ===== Mon objectif : la carte du haut =====
+   Calculs dans tdee.js (BUTS, tendance, bilan). Ici : l'affichage, et
+   l'adaptation des quantités des plats à la cible.                          */
+const jm = (k, month) => new Intl.DateTimeFormat('fr-FR', {day:'numeric', month: month || 'short'}).format(keyToDate(k));
+const mil = n => r0(n).toLocaleString('fr-FR');
+const kgFr = n => (Math.round(n*10)/10).toLocaleString('fr-FR', {minimumFractionDigits:1});
+const signe = n => { const v = Math.round(n*10)/10; return (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toLocaleString('fr-FR'); };
+const calable = r => isFormule(r) && r.slots.some(s=>s.match === 'kcal');
+/* plat habituel de chaque bloc à budget : la journée telle qu'elle est prévue */
+function platsDuJour(){
+  return Store.data.mealCats.filter(c=>c.part > 0).map(c=>({c, sel:blockSel(c, blockRecipes(c))}));
+}
+function kcalPrevues(){
+  return platsDuJour().reduce((a,b)=>{ if(!b.sel) return a; if(isFormule(b.sel)) syncFormule(b.sel); return a + recipeTotals(b.sel).kcal; }, 0);
+}
+/* Adapte les quantités à la cible, sans sauvegarder : les plats fixes (tartines,
+   smoothie) gardent leur recette, et les plats à féculent se partagent le reste. */
+function adapteQuantites(){
+  const d = Store.data, T = dayTarget();
+  if(!T) return;
+  const L = platsDuJour(), cal = L.filter(b=>b.sel && calable(b.sel)), fixes = L.filter(b=>b.sel && !calable(b.sel));
+  const pris = fixes.reduce((a,b)=>a + recipeTotals(b.sel).kcal, 0) + L.filter(b=>!b.sel).reduce((a,b)=>a + b.c.part*T, 0);
+  const parts = cal.reduce((a,b)=>a + b.c.part, 0);
+  if(cal.length && T - pris > 0){
+    for(const b of fixes) b.c.part = recipeTotals(b.sel).kcal / T;
+    for(const b of cal) b.c.part = b.c.part / parts * (T - pris) / T;
+    d.mealCatsUpdatedAt = nowIso();
+  }
+  const ids = new Set(L.map(b=>b.c.id));
+  for(const r of d.recipes) if(!r.deleted && ids.has(catIdOf(r)) && calable(r)){ r.fit = true; syncFormule(r); r.updatedAt = nowIso(); }
+}
+/* change l'objectif et/ou adapte les plats, en une seule sauvegarde annulable */
+function appliqueBut(change, msg){
+  const d = Store.data;
+  const snap = JSON.parse(JSON.stringify({tdee:d.tdee, mealCats:d.mealCats, recipes:d.recipes}));
+  if(change) change();
+  adapteQuantites();
+  Store.save(); render();
+  toast(msg(), {ms:8000, action:{label:'Annuler', fn:()=>{
+    const now = nowIso(), D = Store.data, old = new Map(snap.recipes.map(r=>[r.id, r]));
+    D.tdee = {...snap.tdee, updatedAt:now};
+    D.mealCats = snap.mealCats; D.mealCatsUpdatedAt = now;
+    D.recipes = D.recipes.map(r=>{ const o = old.get(r.id); return o && o.updatedAt !== r.updatedAt ? {...o, updatedAt:now} : r; });
+    Store.save(); render(); toast('↩︎ Objectif et quantités remis comme avant');
+  }}});
+}
+const choisitBut = (b, kcal)=>appliqueBut(()=>window.TDEE.poseBut(b, kcal), ()=>`🎯 ${b.nom} : ${mil(kcal)} kcal par jour, quantités adaptées`);
+
+function butCard(T){
+  const X = window.TDEE, t = Store.data.tdee, tg = X.targets(t);
+  const b = X.BUTS.find(x=>x.id === t.objectif), choisi = !!(b && t.butDepuis);
+  const fini = choisi && t.butJusqua && todayKey() > t.butJusqua;
+  const tr = X.tendance(choisi ? t.butDepuis : null), co = X.conseilBut(t), bi = X.bilanBut(t);
+  const nom = b ? b.nom : (X.OBJ.find(o=>o.id === t.objectif) || {label:'Objectif'}).label;
+  const sem = p => signe(p) + ' kg par semaine';
+
+  let bal = '';
+  if(fini) bal = '🏁 Période terminée. Choisis la suite.';
+  else if(!choisi){ if(tr && tr.pente !== null) bal = '⚖️ En ce moment, tu fais <b>' + sem(tr.pente) + '</b>.'; }
+  else if(bi.etat === 'attente') bal = '⚖️ Pèse-toi 3 ou 4 matins par semaine. Premier bilan le <b>' + jm(bi.le, 'long') + '</b>.';
+  else if(bi.etat === 'pesees') bal = '⚖️ Pas assez de pesées pour faire le bilan : il en faut au moins 4 sur 2 semaines.';
+  else if(bi.etat === 'ok') bal = '✅ La balance suit : <b>' + sem(bi.pente) + '</b>. Ne change rien.';
+  else bal = '⚖️ <b>' + sem(bi.pente) + '</b> : ' + (bi.etat === 'haut'
+      ? (b.kg < 0 ? 'tu ne descends pas assez.' : 'tu montes trop vite.')
+      : (b.kg > 0 ? 'tu ne montes pas assez.' : b.kg < 0 ? 'tu descends trop vite.' : 'tu descends.'));
+  const pas = !fini && bi && (bi.etat === 'haut' || bi.etat === 'bas') ? (bi.etat === 'haut' ? -X.PAS_BILAN : X.PAS_BILAN) : 0;
+
+  const k = kcalPrevues(), n = platsDuJour().filter(x=>x.sel).length, ecart = k - T;
+  const cale = Math.abs(ecart) <= T * 0.03;
+  // déjà calé partout et pourtant hors cible : les féculents sont à leur limite, le bouton ne ferait rien
+  const bute = !cale && platsDuJour().filter(x=>x.sel && calable(x.sel)).every(x=>x.sel.fit);
+  let action;
+  if(co && co.but) action = `
+      <div class="but-co">💡 Conseillé : <b>${esc(co.but.nom)}</b>, ${mil(co.but.kcal)} kcal pendant ${co.but.sem} semaines.${co.fini ? '' : ` Au-delà de ${kgFr(co.max)} kg par semaine, tu prends surtout du gras.`}</div>
+      <button class="btn primary but-go" id="rButCo">🎯 Passer à ${mil(co.but.kcal)} kcal et adapter mes quantités</button>`;
+  else if(pas) action = `<button class="btn primary but-go" id="rButPas" data-pas="${pas}">🎯 Passer à ${mil(tg.kcal + pas)} kcal et adapter mes quantités</button>`;
+  else if(!n) action = '';
+  else if(cale) action = `<div class="but-l ok">✅ Tes ${n} repas font ${mil(k)} kcal : pèse ce qui est écrit dans chaque bloc.</div>`;
+  else if(bute) action = `<div class="but-l warn">Tes ${n} repas font ${mil(k)} kcal, soit ${ecart > 0 ? '+' : '−'}${mil(Math.abs(ecart))} : les féculents sont déjà au ${ecart > 0 ? 'minimum (100 g de pâtes crues)' : 'maximum (200 g de pâtes crues)'}. ${ecart > 0 ? 'Pour descendre encore, allège un autre plat.' : 'Pour monter encore, ajoute une collation.'}</div>`;
+  else action = `<div class="but-l warn">Tes ${n} repas font ${mil(k)} kcal, soit ${ecart > 0 ? '+' : '−'}${mil(Math.abs(ecart))} par rapport à l’objectif.</div>
+      <button class="btn primary but-go" id="rButAd">🎯 Adapter mes quantités à l’objectif</button>`;
+
+  return `
+    <div class="card but">
+      <div class="but-h"><span class="but-e" aria-hidden="true">${b ? b.emo : '🎯'}</span>
+        <div class="but-t"><small>Mon objectif</small><h2>${esc(nom)}</h2></div>
+        <button class="btn" id="rBut">Changer</button></div>
+      <div class="but-n">
+        <div><b>${mil(T)}</b><span>kcal par jour</span></div>
+        ${choisi && t.butKg ? `<div><b>${kgFr(t.butKg)} kg</b><span>${b.kg ? 'poids visé' : 'poids à garder'}</span></div>` : ''}
+        ${choisi && t.butJusqua ? `<div><b>${jm(t.butJusqua)}</b><span>jusqu’au</span></div>` : ''}
+      </div>
+      ${bal ? `<div class="but-l">${bal}</div>` : ''}
+      ${action}
+    </div>`;
+}
+
+/* ---- fenêtre « Changer d'objectif » ---- */
+function openBut(){
+  const X = window.TDEE, t = Store.data.tdee, L = X.butsPour(t), co = X.conseilBut(t);
+  if(!L.length) return;
+  const cur = L.find(b=>b.id === t.objectif), reco = co && co.but ? L.find(b=>b.id === co.but.id) : null;
+  let sel = reco || cur || L[0];
+  let kcal = (t.butDepuis && cur === sel && t.ciblePerso) || sel.kcal;
+  const bg = document.createElement('div');
+  bg.className = 'modal-bg';
+  document.body.appendChild(bg);
+  const close = ()=>bg.remove();
+  bg.addEventListener('click', e=>{ if(e.target === bg) close(); });
+  function draw(){
+    const top = bg.firstElementChild ? bg.firstElementChild.scrollTop : 0;
+    bg.innerHTML = `
+      <div class="modal sheet" role="dialog" aria-label="Changer d’objectif">
+        <div class="sh-head"><span class="sh-emo" aria-hidden="true">🎯</span><div class="sh-ttl"><h3>C’est quoi ton objectif ?</h3></div>
+          <button class="li-x" data-close aria-label="Fermer">✕</button></div>
+        <div class="but-opts">${L.map(b=>`
+          <button class="but-o ${b === sel ? 'on' : ''}" data-but="${b.id}" aria-pressed="${b === sel}">
+            <span class="e" aria-hidden="true">${b.emo}</span>
+            <span class="t"><b>${esc(b.nom)}${reco === b ? ' <i class="pill ok">conseillé</i>' : ''}</b><small>${esc(b.txt)}</small>
+              <small>${b.kg ? signe(b.kgSem) + ' kg par semaine, ' + kgFr(b.butKg) + ' kg' : 'Rester vers ' + kgFr(b.butKg) + ' kg'} dans ${b.sem} semaines</small></span>
+            <span class="k"><b>${mil(b.kcal)}</b><small>kcal</small></span>
+          </button>`).join('')}</div>
+        <div class="stepper"><button class="btn" data-k="-50" aria-label="50 kcal de moins">−</button>
+          <span>Par jour <b>${mil(kcal)} kcal</b></span>
+          <button class="btn" data-k="50" aria-label="50 kcal de plus">+</button></div>
+        <div class="sh-note" style="margin:8px 2px 0">C’est un point de départ estimé. Après 2 semaines, la balance dit s’il faut ajuster.</div>
+        <div class="sh-foot"><button class="btn primary big" data-ok>🎯 Choisir et adapter mes quantités</button></div>
+      </div>`;
+    bg.firstElementChild.scrollTop = top;
+    bg.querySelector('[data-close]').addEventListener('click', close);
+    bg.querySelectorAll('[data-but]').forEach(x=>x.addEventListener('click', ()=>{ sel = L.find(b=>b.id === x.dataset.but); kcal = sel.kcal; draw(); }));
+    bg.querySelectorAll('[data-k]').forEach(x=>x.addEventListener('click', ()=>{ kcal = Math.min(6000, Math.max(1200, kcal + (+x.dataset.k))); draw(); }));
+    bg.querySelector('[data-ok]').addEventListener('click', ()=>{ close(); choisitBut(sel, kcal); });
+  }
+  draw();
+}
+
 /* ---- rendu principal ---- */
 let orgOpen = false;
 let cleanLater = false;                 // « Plus tard » : masqué jusqu'au prochain chargement
@@ -1410,7 +1549,10 @@ function render(){
       <button class="btn ghost" id="rAddCat" style="width:100%;margin-top:8px">+ Bloc</button>
     </details>`;
 
-  side.innerHTML = summary + extrasHtml;
+  // objectif en tête ; le compteur du jour n'apparaît que si on a noté quelque chose
+  const avecBut = !!(targets && anyBudget);
+  if(avecBut && !j.eaten.length) summary = `<div class="small muted but-rien">${isToday ? 'Rien de noté aujourd’hui' : 'Rien de noté ce jour-là'}. Noter tes repas est facultatif.</div>`;
+  side.innerHTML = (avecBut ? butCard(T) : '') + summary + extrasHtml;
   lib.innerHTML = cleanHtml + setupHtml + `<div class="blocks">${blocks.map(blockHtml).join('')}</div>
     <button class="btn ghost" id="rAddExtra" style="width:100%;margin:2px 0 12px">🍴 Ajouter un aliment hors plan</button>` + orgHtml;
 
@@ -1433,6 +1575,11 @@ function render(){
   el.querySelectorAll('[data-newformule]').forEach(b=>b.addEventListener('click', ()=>editFormule(null, b.dataset.newformule)));
   const org = el.querySelector('details.org');
   if(org) org.addEventListener('toggle', ()=>{ orgOpen = org.open; });
+  const on = (sel, fn)=>{ const x = el.querySelector(sel); if(x) x.addEventListener('click', ()=>fn(x)); };
+  on('#rBut', openBut);
+  on('#rButCo', ()=>{ const c = window.TDEE.conseilBut(Store.data.tdee); if(c && c.but) choisitBut(c.but, c.but.kcal); });
+  on('#rButPas', x=>{ let k; appliqueBut(()=>{ k = window.TDEE.ajusteBut(+x.dataset.pas); }, ()=>'🎯 ' + mil(k) + ' kcal par jour, quantités adaptées'); });
+  on('#rButAd', ()=>appliqueBut(null, ()=>'🎯 Quantités adaptées à ' + mil(dayTarget()) + ' kcal'));
   const cl = el.querySelector('#rClean');
   if(cl) cl.addEventListener('click', ()=>{
     const drop = new Set([...el.querySelectorAll('[data-old]')].filter(x=>x.checked).map(x=>x.dataset.old));

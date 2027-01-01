@@ -657,3 +657,30 @@ body[data-theme="neon"] .gauge>i{box-shadow:0 0 10px color-mix(in srgb, var(--li
 .sh-view .seg-btn{min-height:36px;padding:6px 14px}
 .sh-note{font-size:.72rem;color:var(--muted);line-height:1.4;margin:-4px 0 10px}
 .sh-slot .sh-note{margin:6px 2px 0}
+
+/* ---- mon objectif ---- */
+.but-h{display:flex;align-items:center;gap:12px}
+.but-e{font-size:1.9rem;line-height:1}
+.but-t{flex:1;min-width:0}
+.but-t small{color:var(--muted);font-size:.74rem}
+.but-t h2{margin:0;font-size:1.15rem}
+.but-n{display:flex;gap:8px;margin:12px 0 10px}
+.but-n div{flex:1;background:var(--card2);border:var(--card-brd);border-radius:var(--r-s);padding:9px 6px;text-align:center}
+.but-n b{display:block;font-size:1.1rem;font-variant-numeric:tabular-nums;white-space:nowrap}
+.but-n span{font-size:.7rem;color:var(--muted)}
+.but-l{font-size:.84rem;line-height:1.45;margin-top:6px}
+.but-l.ok{color:var(--good)} .but-l.warn{color:var(--warn)}
+.but-co{font-size:.84rem;line-height:1.45;margin-top:8px}
+.but-go{width:100%;margin-top:10px;min-height:48px}
+.but-rien{margin:0 4px 12px}
+.but-opts{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+.but-o{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:11px 12px;background:var(--card2);color:var(--text);border:1.5px solid var(--line2);border-radius:var(--r-m);cursor:pointer;font:inherit}
+.but-o.on{border-color:var(--line);background:color-mix(in srgb,var(--line) 18%,var(--card2));box-shadow:0 0 0 1px var(--line)}
+.but-o .e{font-size:1.5rem}
+.but-o .t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.but-o small{color:var(--muted);font-size:.75rem;line-height:1.35}
+.but-o .pill{font-style:normal}
+.but-o .k{text-align:right;display:flex;flex-direction:column}
+/* quantités à peser, sur la carte d'un bloc */
+.meal-c .ps{display:inline-block;margin-right:10px;white-space:nowrap}
+.meal-c .ps b{color:var(--text);font-variant-numeric:tabular-nums}

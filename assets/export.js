@@ -338,9 +338,10 @@ function secProfil(C, tg){
   const wi  = window.TDEE.weightInfo(t);
 
   L.push('- Profil : ' + (t.sexe === 'H' ? 'homme' : 'femme') + ', ' + t.age + ' ans, ' + t.taille + ' cm.');
-  const goalW = d.settings && d.settings.objectifPoids;
+  const goalW = goalKg(d);
+  const fin = d.tdee && d.tdee.butJusqua;
   L.push('- Objectif : ' + tg.objectifLabel + '. ' +
-         (goalW ? 'Poids cible : ' + f1(goalW) + ' kg — aucune échéance renseignée (sans date, ne propose pas de surplus agressif).'
+         (goalW ? 'Poids cible : ' + f1(goalW) + ' kg' + (fin ? ', échéance le ' + fin + '.' : ' — aucune échéance renseignée (sans date, ne propose pas de surplus agressif).')
                 : 'Aucun poids cible renseigné.'));
   L.push('- Poids utilisé pour les cibles : ' + f1(kg) + ' kg' +
          (wi && wi.source === 'pesee' ? ' (dernière pesée, le ' + wi.date + ').' : ' (saisi à la main, aucune pesée enregistrée).'));
@@ -349,8 +350,8 @@ function secProfil(C, tg){
          ' Maintien = métabolisme × niveau d’activité PAL ' + tg.pal + ' (échelle EFSA 1.4 / 1.6 / 1.8 / 2.0) = ' + r0(tg.tdee) + ' kcal/j.');
   L.push('- CIBLE : ' + r0(tg.kcal) + ' kcal/j (' + tg.objectifLabel +
          (tg.pct ? ', ' + (tg.pct > 0 ? '+' : '') + (Math.round(tg.pct*10)/10) + ' % du maintien, soit ' + sgn(tg.ecart) + ' kcal/j' : '') + ').' +
-         (tg.pct < 0 ? ' Repère HAS : baisse de 15 à 30 % des apports, 1 à 2 kg par mois, jamais sous 1 200 kcal/j.' : '') +
-         (tg.pct > 0 ? ' Repère prise de masse (Iraki et al. 2019) : +5 à +20 % du maintien pour viser +0.25 à +0.5 % du poids par semaine.' : '') +
+         (tg.sens < 0 ? ' Repère HAS : baisse de 15 à 30 % des apports, 1 à 2 kg par mois, jamais sous 1 200 kcal/j.' : '') +
+         (tg.sens > 0 ? ' Repère prise de masse (Iraki et al. 2019) : +5 à +20 % du maintien pour viser +0.25 à +0.5 % du poids par semaine.' : '') +
          (tg.plancher ? ' La cible a été relevée au plancher de 1 200 kcal/j.' : ''));
   L.push('- Protéines — fourchette de l’app : ' + r0(tg.protMin) + '–' + r0(tg.protMax) + ' g/j (1.2–2.0 g/kg) ; repère prise de masse : 1.6–2.2 g/kg = ' +
          r0(1.6*kg) + '–' + r0(2.2*kg) + " g/j (la borne basse de l'app, 1.2 g/kg, est une référence de population générale, pas une cible de prise de masse).");

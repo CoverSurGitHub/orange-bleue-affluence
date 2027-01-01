@@ -47,12 +47,11 @@ function removeEntry(day){
 }
 
 function setGoal(){
-  const cur = Store.data.settings.objectifPoids;
+  const cur = goalKg();
   const v = prompt('Objectif de poids en kg (laisser vide pour retirer) :', cur ?? '');
   if(v === null) return;
   const kg = parseFloat(String(v).replace(',','.'));
-  if(v.trim()==='' || !Number.isFinite(kg)){ delete Store.data.settings.objectifPoids; }
-  else { Store.data.settings.objectifPoids = Math.round(kg*10)/10; }
+  setGoalKg(v.trim()==='' || !Number.isFinite(kg) ? null : kg);
   Store.save();
   render();
 }
@@ -60,7 +59,7 @@ function setGoal(){
 function render(){
   const all = entries();
   const tiles = document.getElementById('pTiles');
-  const goal = Store.data.settings.objectifPoids;
+  const goal = goalKg();
 
   if(!all.length){
     tiles.innerHTML = '';

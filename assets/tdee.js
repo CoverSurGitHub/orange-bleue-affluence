@@ -66,6 +66,91 @@ const OBJ = [
   {id:'prise',    label:'Prise de masse', pct:10}
 ];
 
+/* ===== Mon objectif (carte de l'onglet Repas) =====
+   Un seul objectif = une direction + des kcal FIXES + un poids visé + une date.
+   Les kcal sont figées dans tdee.ciblePerso : avec un pourcentage, la cible
+   montait toute seule en même temps que le poids.
+   kg  : rythme visé, en % du poids par semaine ; lo / hi : zone acceptée avant
+   de proposer ±150 kcal. Prise : 0,25 à 0,5 % par semaine (Iraki et al. 2019).
+   Maintien et prise sont arrondis à la centaine du DESSOUS : l'huile et les
+   petits extras non pesés comblent l'écart.                                   */
+const BUTS = [
+  {id:'maintien', emo:'⏸️', nom:'Stabiliser mon poids', sem:6, kg:0,    lo:-0.4, hi:0.4,
+   txt:'Tu arrêtes de monter et tu gardes ton muscle.'},
+  {id:'priseL',   emo:'🐢', nom:'Prise lente',          sem:8, kg:0.3,  lo:0.1,  hi:0.5,
+   txt:'Du muscle, avec le moins de gras possible.'},
+  {id:'prise',    emo:'💪', nom:'Prise de masse',       sem:8, kg:0.5,  lo:0.25, hi:0.6,
+   txt:'Plus rapide, mais avec plus de gras.'},
+  {id:'perteL',   emo:'📉', nom:'Perte douce',          sem:6, kg:-0.5, lo:-1,   hi:-0.15,
+   txt:'Tu perds un peu de gras, sans te presser.'}
+];
+const PAS_BILAN = 150;              // correction proposée quand la balance n'est pas dans la zone
+const JOURS_BILAN = 14;             // pas de verdict avant 2 semaines
+const keyPlus = (k, n) => { const d = keyToDate(k); return fmtDayKey.format(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, 12)); };
+const joursEntre = (a, b) => Math.round((keyToDate(b) - keyToDate(a)) / 864e5);
+
+/* moyenne des 7 derniers jours pesés et pente (kg/semaine) sur 28 jours au plus,
+   à partir de `depuis` si donné. Pente : au moins 4 pesées étalées sur 12 jours. */
+function tendance(depuis){
+  const W = Store.data.weights || {};
+  const keys = Object.keys(W).filter(k=>W[k] && W[k].kg > 0).sort();
+  if(!keys.length) return null;
+  const fin = keys[keys.length-1];
+  const moy = a => a.reduce((s,k)=>s + W[k].kg, 0) / a.length;
+  const avg = moy(keys.filter(k=>joursEntre(k, fin) <= 6));
+  const win = keys.filter(k=>joursEntre(k, fin) <= 28 && (!depuis || k >= depuis));
+  let pente = null;
+  if(win.length >= 4 && joursEntre(win[0], fin) >= 12 && joursEntre(fin, todayKey()) <= 10){
+    const xs = win.map(k=>joursEntre(win[0], k)), my = moy(win), mx = xs.reduce((a,b)=>a+b, 0) / xs.length;
+    pente = win.reduce((s,k,i)=>s + (xs[i]-mx) * (W[k].kg-my), 0) / xs.reduce((s,x)=>s + (x-mx)**2, 0) * 7;
+  }
+  return {avg, pente, n:win.length, fin};
+}
+/* propositions chiffrées pour le profil actif */
+function butsPour(t){
+  const tg = window.TDEE.targets({...t, ciblePerso:null}), tr = tendance();
+  if(!tg) return [];
+  const kg = tr ? tr.avg : tg.kg, m = t.taille / 100;
+  return BUTS.map(b=>{
+    const brut = tg.tdee * (1 + OBJ.find(o=>o.id === b.id).pct / 100);
+    const kcal = Math.max(b.kg < 0 ? Math.round(brut/50)*50 : Math.floor(brut/100)*100, Math.ceil(Math.max(PLANCHER, tg.bmr)/50)*50);
+    return {...b, kcal, kgSem: kg*b.kg/100, butKg: Math.round((kg + kg*b.kg/100*b.sem)*10)/10};
+  }).filter(b=>b.kg >= 0 || b.butKg / (m*m) >= 18.5);          // pas de perte vers un IMC sous 18,5
+}
+/* conseil : prise trop rapide → stabiliser ; stabilisation finie → prise lente */
+function conseilBut(t){
+  const fini = t.butJusqua && todayKey() > t.butJusqua;
+  if(t.butDepuis && !fini) return null;
+  const tr = tendance(), L = butsPour(t);
+  const max = tr ? tr.avg * 0.005 : 0;
+  if(tr && tr.pente !== null && tr.pente > max && t.objectif !== 'perte' && t.objectif !== 'perteL')
+    return {but:L.find(b=>b.id==='maintien'), pente:tr.pente, max};
+  if(fini && t.objectif === 'maintien') return {but:L.find(b=>b.id==='priseL'), fini:true};
+  return null;
+}
+/* verdict de la balance sur l'objectif en cours */
+function bilanBut(t){
+  const b = BUTS.find(x=>x.id === t.objectif);
+  if(!b || !t.butDepuis) return null;
+  const le = keyPlus(t.butDepuis, JOURS_BILAN);
+  if(todayKey() < le) return {etat:'attente', le};
+  const tr = tendance(t.butDepuis);
+  if(!tr || tr.pente === null) return {etat:'pesees'};
+  const p = tr.pente / tr.avg * 100;
+  return {etat: p > b.hi ? 'haut' : p < b.lo ? 'bas' : 'ok', pente:tr.pente};
+}
+/* enregistre l'objectif dans tdee, sans sauvegarder (l'appelant adapte les repas puis sauve) */
+function poseBut(b, kcal){
+  Store.data.tdee = {...Store.data.tdee, objectif:b.id, ciblePerso:Math.round(kcal), butKg:b.butKg,
+    butDepuis:todayKey(), butJusqua:keyPlus(todayKey(), b.sem*7), updatedAt:nowIso()};
+}
+function ajusteBut(delta){
+  const t = Store.data.tdee, tg = window.TDEE.targets(t);
+  const kcal = Math.max(Math.round(tg.kcal + delta), PLANCHER, delta < 0 ? Math.round(Math.min(tg.bmr, tg.kcal)) : 0);
+  Store.data.tdee = {...t, ciblePerso:kcal, butDepuis:todayKey(), updatedAt:nowIso()};     // nouveau bilan dans 2 semaines
+  return kcal;
+}
+
 function bmrHenry(sexe, kg, cm, age){
   const bande = HENRY[sexe === 'F' ? 'F' : 'H'].find(b => age < b.max);
   return (bande.w * kg + bande.h * cm / 100 + bande.c) * MJ_EN_KCAL;
@@ -118,19 +203,24 @@ window.TDEE = {
       const mini = Math.min(PLANCHER, tdee);   // ne jamais « perdre » au-dessus du maintien
       if(kcal < mini){ kcal = mini; plancher = true; }
     }
+    const but = t.butDepuis && BUTS.find(b => b.id === t.objectif);
+    const pct = perso ? (kcal/tdee - 1)*100 : obj.pct;
     return {
       kcal, tdee, bmr,
       bmrMSJ: bmrMSJ(t.sexe, kg, t.taille, t.age),
       pal: pal.f, palAncien: pal.ancien,
-      ecart: kcal - tdee, pct: perso ? (kcal/tdee - 1)*100 : obj.pct, plancher, perso,
+      ecart: kcal - tdee, pct, plancher, perso,
+      sens: Math.sign(but ? but.kg : pct),   // -1 perte, 0 maintien, +1 prise
       kg,
       protMin: 1.2*kg, protMax: 2.0*kg,      // fourchette sportive (AND/DC/ACSM 2016)
       protRNP: 0.83*kg,                      // ANSES / EFSA, population générale
-      objectifLabel: perso ? 'perso' : obj.label.toLowerCase()
+      objectifLabel: but ? but.nom.toLowerCase() : perso ? 'perso' : obj.label.toLowerCase()
     };
   },
   /* exposés en lecture seule pour l'export IA (assets/export.js) */
-  ACT, OBJ, effectiveWeight, lastWeight, weightInfo, palOf
+  ACT, OBJ, effectiveWeight, lastWeight, weightInfo, palOf,
+  /* « Mon objectif », affiché par assets/repas.js */
+  BUTS, PAS_BILAN, tendance, butsPour, conseilBut, bilanBut, poseBut, ajusteBut
 };
 
 const fmtCourt = new Intl.DateTimeFormat('fr-FR', {day:'numeric', month:'short'});
@@ -180,6 +270,8 @@ function render(){
   };
   actSel.addEventListener('change', majDesc);
   majDesc();
+  // choisir un objectif ici remplace la cible fixe, sinon elle l'annulerait en silence
+  document.getElementById('tObj').addEventListener('change', ()=>{ document.getElementById('tPerso').value = ''; });
 
   document.getElementById('tCalc').addEventListener('click', ()=>{
     const read = id => { const e = document.getElementById(id); return e ? parseFloat(String(e.value).replace(',','.')) : NaN; };
@@ -193,11 +285,15 @@ function render(){
     const perso = read('tPerso');
     if(Number.isFinite(perso) && (perso < 1200 || perso > 6000)){ alert('Cible perso : entre 1 200 et 6 000 kcal/j.'); return; }
     if(!Number.isFinite(age)||!Number.isFinite(taille)||!Number.isFinite(poids)){ alert('Remplis âge, taille et poids.'); return; }
+    const av = Store.data.tdee || {}, cible = Number.isFinite(perso) ? Math.round(perso) : null;
+    // objectif choisi dans Repas : gardé tant que la direction et les kcal ne changent pas
+    const meme = av.butDepuis && av.objectif === objectif && (av.ciblePerso || null) === cible;
     Store.data.tdee = {
+      ...(meme ? {butDepuis:av.butDepuis, butJusqua:av.butJusqua, butKg:av.butKg} : {}),
       sexe, age, taille, activite, objectif,
       poidsManuel: pese ? null : poids,
       pctMG: Number.isFinite(pctMG) ? pctMG : null,
-      ciblePerso: Number.isFinite(perso) ? Math.round(perso) : null,
+      ciblePerso: cible,
       updatedAt: nowIso()
     };
     Store.save();
@@ -218,7 +314,7 @@ function renderResults(){
   const kg = tg.kg;
   const km = t.pctMG ? bmrKM(kg, t.pctMG) : null;
   const imc = kg / Math.pow(t.taille/100, 2);
-  const enPerte = tg.pct < 0, enPrise = tg.pct > 0;
+  const enPerte = tg.sens < 0, enPrise = tg.sens > 0;
 
   const alertes = [];
   if(tg.palAncien) alertes.push('ℹ️ Le niveau d\'activité suit maintenant l\'échelle officielle de l\'EFSA. Ton ancien choix a été converti : vérifie qu\'il te correspond, puis appuie sur Calculer.');

@@ -1,7 +1,7 @@
 /* ===== Noyau : navigation, calendrier commun, store, sync ===== */
 'use strict';
 
-const APP_VERSION = 'mxyhz4q7';   // bumpé à chaque déploiement (voir bump.js)
+const APP_VERSION = 'mycxx2xo';   // bumpé à chaque déploiement (voir bump.js)
 
 /* Les DONNÉES (mesures d'affluence + coffre perso) vivent sur la branche `data`,
    séparée du code. Raison : chaque commit sur `main` relance une build GitHub
@@ -44,6 +44,21 @@ function toast(msg, opts={}){
   const t = setTimeout(kill, opts.ms || 2600);
   function kill(){ clearTimeout(t); el.classList.add('out'); setTimeout(()=>el.remove(), 230); }
   return kill;
+}
+
+/* ===== Poids visé : une seule source =====
+   L'objectif choisi dans Repas (tdee.butKg) prime ; sinon l'ancien réglage.
+   Il vit dans `tdee` (le plus récent gagne à la synchro), car `settings` est
+   fusionné avec priorité à l'appareil : deux téléphones s'y contrediraient. */
+function goalKg(d){
+  d = d || Store.data;
+  const b = d.tdee && d.tdee.butKg;
+  return b > 0 ? b : (d.settings || {}).objectifPoids;
+}
+function setGoalKg(kg){
+  const d = Store.data;
+  if(kg > 0) d.settings.objectifPoids = Math.round(kg*10)/10; else delete d.settings.objectifPoids;
+  if(d.tdee && d.tdee.butKg !== undefined) d.tdee = {...d.tdee, butKg: kg > 0 ? Math.round(kg*10)/10 : null, updatedAt: nowIso()};
 }
 
 /* ===== Navigation entre pages ===== */
@@ -730,7 +745,7 @@ function openSettings(){
   const c = Sync.cfg || {};
   const cCode  = c.code  || '';
   const ap = appearance();
-  const goalW = Store.data.settings.objectifPoids;
+  const goalW = goalKg();
   const goalMl = (Store.data.water && Store.data.water.goal && Store.data.water.goal.ml) || '';
   const bg = document.createElement('div');
   bg.className = 'modal-bg';
@@ -857,8 +872,8 @@ function openSettings(){
   /* --- objectifs --- */
   bg.querySelector('#setGoalSave').addEventListener('click', ()=>{
     const vw = parseFloat(String(bg.querySelector('#setGoalW').value).replace(',','.'));
-    if(Number.isFinite(vw) && vw>0) Store.data.settings.objectifPoids = Math.round(vw*10)/10;
-    else delete Store.data.settings.objectifPoids;
+    const vg = Number.isFinite(vw) && vw > 0 ? Math.round(vw*10)/10 : undefined;
+    if(vg !== (goalKg() || undefined)) setGoalKg(vg);
     const vm = parseInt(bg.querySelector('#setGoalMl').value, 10);
     if(Number.isFinite(vm) && vm>=250) Store.data.water.goal = {ml:vm, updatedAt:nowIso()};
     Store.save();

@@ -109,6 +109,25 @@ moments de la journée. Les catégories sont devenues des **blocs** (`mealCats` 
   (fixe en haut pendant le défilement) comparé au budget, chaque choix en tuiles
   avec icône, grammes et kcal, un stepper −/+ pour la quantité, et « ✓ J'ai mangé
   ça ».
+- **Mon objectif** (carte en haut de Repas, profils qui ont des blocs à budget) :
+  un seul objectif = direction + kcal **fixes** + poids visé + date de fin. Il
+  vit dans `tdee` (`objectif`, `ciblePerso`, `butKg`, `butDepuis`, `butJusqua`),
+  fusionné en « le plus récent gagne ». Calculs dans `tdee.js` : `BUTS`,
+  `butsPour` (propositions chiffrées ; maintien et prise arrondis à la centaine
+  du dessous ; aucune perte proposée vers un IMC sous 18,5), `conseilBut`
+  (prise > 0,5 % du poids par semaine → stabiliser ; stabilisation finie →
+  prise lente), `bilanBut`.
+  - **La balance corrige, pas le journal** : noter ses repas est facultatif. Le
+    bilan tombe 14 jours après le choix (pente sur 28 jours au plus, au moins
+    4 pesées étalées sur 12 jours) et propose ±150 kcal si besoin.
+  - **« Adapter mes quantités »** (`adapteQuantites`) : les plats fixes
+    (tartines, smoothie) gardent leur recette, les plats à féculent se partagent
+    le reste de la cible (`mealCats[].part` recalculées) et leur calage est
+    remis. Tout changement d'objectif le fait aussi. Annulable (8 s).
+  - `goalKg()` (app.js) donne le poids visé partout : `tdee.butKg`, sinon
+    l'ancien `settings.objectifPoids`.
+  - Le compteur du jour ne s'affiche que si quelque chose est noté, et chaque
+    bloc montre les quantités à peser.
 - **Calage sur le budget** (`rec.fit`) : le 1er choix « ≈ mêmes kcal » (le
   féculent) prend la quantité qui amène le plat au budget du bloc, bornée par
   `slot.min`/`slot.max` (kcal ; 100 à 200 g de pâtes crues, `setFitBounds`,
